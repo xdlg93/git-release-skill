@@ -1,0 +1,423 @@
+---
+name: git-release
+description: 在本机执行 git 提交、推送、打 tag、发 Release、更新插件市场索引时使用。覆盖日常迭代与 DSH 插件发版两种场景；内置本机真实踩过的坑（checkout 丢改动、reset 破坏历史、tag 与工作流时序、分支名混用、身份缺失、HTTPS 推送失败）与只读体检脚本。当用户说「提交 git」「打 tag」「发版」「更新市场索引」「推送到 GitHub」，或 agent 即将执行任何 git 写操作时，必须先加载本技能。
+---
+
+# git-release
+
+本机 git 操作的唯一执行标准。**先体检，再动手；破坏性命令一律禁止。**
+
+## 适用范围
+
+- **日常迭代**：提交、推送、分支、回滚（任何项目）
+- **DSH 插件发版**：打 tag → GitHub Release → GitHub Pages 市场索引（仅插件仓库）
+- **普通代码项目**：初始化、发版、打 tag（非插件、非技能，见工作流 D）
+
+### 跨 agent 使用说明
+
+本技能不绑定 DSH，其他 agent（Claude Code、Cursor、Codex 等）同样可用。分三层看：
+
+| 部分 | 可移植性 | 说明 |
+|---|---|---|
+| `scripts/*.sh` | ✅ 完全通用 | 只依赖 bash + git + node，与宿主无关 |
+| `references/pitfalls.md`、`recovery.md` | ✅ 通用 | git 与 GitHub 的通用规律 |
+| `references/release.md` | ⚠️ 部分专属 | 市场索引/Pages 那几节仅 DSH 插件适用，其他项目忽略即可 |
+
+宿主相关的内容集中在两处，换宿主时按实际环境调整：
+
+1. **技能安装路径**：DSH 用 `~/.dsh/skills/`；其他 agent 用各自的 skills 目录（不少也认 `~/.agents/skills/`）
+2. **本地约定**：remote 用 SSH、旧路径检查等 —— 通过 `config.local.sh` 配置，见下文
+
+## 零、本地配置（可选）
+
+脚本不含任何个人账号或路径，全部通过 `config.local.sh` 注入：
+
+```bash
+cp config.example.sh config.local.sh   # 然后按自己的环境修改
+```
+
+| 变量 | 用途 | 不设时 |
+|---|---|---|
+| `GIT_RELEASE_USER_NAME` | 新建仓库时写入的身份 | 不自动配置，报错时给通用提示 |
+| `GIT_RELEASE_USER_EMAIL` | 同上 | 同上 |
+| `GIT_RELEASE_WORKSPACE` | 代码仓库根目录 | `$HOME/work` |
+| `GIT_RELEASE_LEGACY_PATHS` | 要拦截的废弃路径（空格分隔） | 跳过该检查 |
+| `GIT_RELEASE_PAGES_OWNER` | GitHub Pages 用户名 | 用 `<owner>` 占位符 |
+
+`config.local.sh` 已在 `.gitignore` 中，不会误提交。
+**不创建该文件也能用** —— 通用检查全部生效，只有本机专属项用默认值或跳过。
+
+## 一、开工前：30 秒体检（每次 git 写操作前必做）
+
+```bash
+bash "$HOME/.dsh/skills/git-release/scripts/preflight.sh"
+```
+
+只读脚本，不改仓库。任何 `FAIL` 必须先处理，`WARN` 要看一眼再决定。
+
+**新建仓库时**，先配好**仓库内**身份（若报「git 身份未配置」）：
+
+```bash
+git config --local user.name  "你的名字"
+git config --local user.email "你的邮箱"
+```
+
+（在 `config.local.sh` 里设了 `GIT_RELEASE_USER_NAME` / `GIT_RELEASE_USER_EMAIL` 的话，
+`preflight.sh` 会把实际命令直接打出来，复制即可。）
+
+**建议只用 `--local`，不要配 `--global`。**
+
+- git 查找顺序是 `local` → `global` → `system`，只要仓库内配了就能正常提交（已实测）
+- 全局为空 = 每个仓库的身份显式可见、可审计，不会让某个仓库悄悄继承一个不对的身份
+- 代价：**每个新仓库都要配一次**，漏配就会 `fatal: empty ident name`
+
+已有仓库多数已在仓库内配好；漏配的补一次即可。
+`preflight.sh` 第 3 项会检查这一条。
+
+## 二、红线（无条件禁止）
+
+| 禁止 | 为什么 |
+|---|---|
+| `git checkout <file>` / `git checkout -- .` | **静默丢弃未提交改动，无回收站**。本机真实事故：丢过整个 client.js |
+| `git reset --hard` | 同上，且会改写当前分支指针 |
+| `git clean -fd` | 删除未跟踪文件，不可恢复 |
+| `git add -A` / `git add .` | 会把 `.env`、日志、构建产物带进提交 |
+| 对已存在的 tag 再 `git tag -a` | `fatal: tag already exists`，必须换版本号 |
+| `git push --force` | 除非用户明确要求并说明原因 |
+| 硬编码 `main` / `master` | 本机两个分支名都有在用，见下文 |
+| 硬编码废弃的旧路径 | 迁移过家目录的机器会失效；一律用 `$HOME` 或配置里的新路径 |
+
+需要撤销工作区改动时，正确做法是 **先 `git stash` 或先提交**，再操作。
+
+## 三、分支名：自适应，不假设
+
+本机历史仓库 `main` 与 `master` 混用。**永远这样取当前分支**：
+
+```bash
+branch="$(git symbolic-ref --short HEAD)"
+```
+
+**约定：今后新建仓库一律用 `main`**；历史仓库保持原样，不去迁移、不改历史。
+
+## 四、工作流 A：日常迭代提交
+
+```bash
+# 1. 看清现状
+git status --short
+git diff --stat
+
+# 2. 体检
+bash "$HOME/.dsh/skills/git-release/scripts/preflight.sh"
+
+# 3. 只暂存明确要提交的文件（逐个指定，不用 -A）
+git add path/to/file1 path/to/file2
+
+# 4. 复核暂存内容，确认没有意外文件
+git diff --cached --stat
+
+# 5. 提交（Conventional Commits：feat/fix/docs/chore/test/refactor）
+git commit -m "fix: 一句话说清改了什么"
+
+# 6. 推送（remote 必须是 SSH）
+git push origin "$(git symbolic-ref --short HEAD)"
+
+# 7. 回读确认真的推上去了
+git status --short --branch
+git log --oneline -1
+```
+
+提交前若 `preflight.sh` 报「旧路径」违规，**先修掉再提交**（拦截哪些路径由 `GIT_RELEASE_LEGACY_PATHS` 决定）。
+
+## 五、工作流 B：新仓库首次推送
+
+1. 让用户去 GitHub 手动建**空仓库**（不要勾 README / .gitignore / LICENSE），拿到链接
+2. **仓库目录必须建在工作区里**：`$GIT_RELEASE_WORKSPACE/<仓库名>/`（默认 `$HOME/work`）
+   —— **绝对不要**在 `~/.dsh/skills/` 或其他运行时目录里 `git init`
+3. 本地 `git init -b main`
+4. **配仓库内身份**（本机全局为空，不配就无法提交）：
+   ```bash
+   git config --local user.name  "你的名字"
+   git config --local user.email "你的邮箱"
+   ```
+5. 加 `.gitignore`，首次提交
+6. **remote 用 SSH**：`git remote add origin git@github.com:<user>/<repo>.git`
+7. 先推默认分支：`git push -u origin main`
+8. **若仓库带 GitHub Actions 工作流，先确认工作流已落在默认分支上，再单独打 tag**
+   （否则首个 tag 不会触发工作流，Release 会丢）
+9. 验证：`git ls-remote origin` 能看到分支
+
+### 仓库位置铁律
+
+所有仓库都在**同一个工作区目录下**，每个仓库一个子目录：
+
+```
+$GIT_RELEASE_WORKSPACE/       # 默认 $HOME/work
+├── <仓库 A>/
+├── <仓库 B>/
+└── <新仓库>/
+```
+
+工作区路径在 `config.local.sh` 的 `GIT_RELEASE_WORKSPACE` 中设置。
+
+**为什么不能在 `~/.dsh/skills/` 里建仓库**：那里是 DSH 的**运行时目录**，
+在里面放 `.git` 会带来三类问题：
+
+1. 技能目录会被 DSH 扫描，`.git` 里的对象/钩子可能被误读
+2. `~/.dsh` 下的内容可能被备份/同步/清理任务处理，git 仓库容易被破坏
+3. 目录职责混淆：**技能目录放「已安装的技能」，工作区放「要开发/发布的仓库」**
+
+### 技能类仓库：工作区为源，技能目录用软链接
+
+```
+$GIT_RELEASE_WORKSPACE/<repo>/        ← git 仓库，唯一事实源
+              ↑ 软链接
+~/.dsh/skills/<skill-name>             ← 运行时入口（无 .git）
+```
+
+```bash
+ln -s "$GIT_RELEASE_WORKSPACE/<repo>" ~/.dsh/skills/<skill-name>
+```
+
+改工作区源码 = 改技能，**立即生效，不需要任何同步动作**。
+
+**为什么这里可以用软链接**（与「文档别名用 cp」的规则不冲突）：
+
+| 用途 | 读取方式 | 软链接结果 |
+|---|---|---|
+| 文档预览 | `lstat`（`workspace-files`） | ❌ 拒绝，提示「不是普通文件」 |
+| **skill 加载** | `realpath` + `readFile`（`skill-filesystem`） | ✅ **正常** |
+
+所以 skill 目录用软链接：**加载正常**，只是**在界面里点开 `SKILL.md` 无法预览**。
+能接受这个代价就用软链接（推荐，避免双副本脱节）；想能在界面查看就用 `cp` 复制，但要记得改完重新复制。
+
+## 六、工作流 C：DSH 插件发版
+
+详细步骤见 `references/release.md`。**顺序不可调换**：
+
+```bash
+# 1. 改版本号 + 写 CHANGELOG（两者必须同步）
+# 2. 跑测试，必须全绿
+# 3. 提交代码
+git add <files>
+git commit -m "release: X.Y.Z 概述"
+
+# 4. 打注释 tag（tag 名必须与 package.json 版本一致）
+git tag -a "vX.Y.Z" -m "vX.Y.Z: 一句话"
+
+# 5. 先推代码，再单独推 tag（分开两次！）
+git push origin "$(git symbolic-ref --short HEAD)"
+git push origin "vX.Y.Z"
+
+# 6. 等 Actions 跑完，确认 Release 真的建出来了
+# 7. 生成并提交市场索引（如仓库有脚本）
+```
+
+发版前必跑 `release-check.sh`，校验版本号一致性、CHANGELOG 段落、tag 是否重复、工作流是否就位。
+
+### 6.1 版本号规则
+
+`X.Y.Z`，tag 为 `vX.Y.Z`，**必须与 `package.json` 的 `version` 完全一致**（去掉 `v`）。
+
+| 情况 | 升哪位 | 例 |
+|---|---|---|
+| 首个版本 | `0.1.0` 或 `0.0.1` | 两种都常见，按仓库自己的习惯定，之后保持一致 |
+| 加功能（feat） | **MINOR** | `0.1.6` → `0.1.7` 若含新功能；`0.2.0` → `0.3.0` |
+| 只修 bug（fix） | **PATCH** | `0.5.1` → `0.5.2` |
+| 破坏性变更 | **MINOR**（0.x 阶段） | 0.x 语义下 MINOR 可含破坏性变更 |
+
+典型演进（真实项目）：`0.1.0 → 0.2.0 → 0.2.1 → … → 0.5.6`，
+或 `0.0.1 → 0.0.2 → … → 0.0.7`。都是 0.x 阶段，PATCH 用于修 bug，MINOR 用于加功能。
+
+**禁止**：复用已存在的版本号、跳过版本号、tag 与 `package.json` 不一致。
+`release-check.sh` 会校验这三条。
+
+### 6.2 tag 与 Release 日志（每次都做，不可省）
+
+**每次发版都必须有**：注释 tag 消息 + Release 正文。
+
+| 形态 | tag 形式 | Release 正文来源 |
+|---|---|---|
+| **A. CHANGELOG 型**、**C. preset 型** | 注释 tag（`-a -m`） | `CHANGELOG.md` 对应段落，由 `scripts/release-notes.mjs` 提取 |
+| **B. notes 文件型** | 注释 tag（`-a -F`） | `docs/releases/vX.Y.Z.md` 文件 |
+
+（形态判定见 `references/release.md` 的「三种发布形态」。）
+
+```bash
+# 方式 A：CHANGELOG 提取型
+git tag -a "vX.Y.Z" -m "vX.Y.Z: 一句话概述"
+
+# 方式 B：notes 文件型
+git tag -a "vX.Y.Z" -F docs/releases/vX.Y.Z.md
+```
+
+**禁止用轻量 tag**（`git tag vX.Y.Z` 不带 `-a`）。
+有的老仓库历史 tag 是轻量的（`git tag` 不带 `-a`），属历史遗留，**新发版一律用注释 tag**。
+
+Release 正文必须**有实质内容**，不能只剩 GitHub 自动生成的 `Full Changelog`。
+
+### 6.3 首次发版：让用户配 Pages
+
+**仓库第一次发版前，必须提醒用户手动配 Pages**（agent 无 GitHub token，做不了）：
+
+> Settings → Pages → Source 选 **Deploy from a branch**
+> → Branch 选仓库默认分支（**`main` 或 `master`，不要猜**）
+> → Folder 选 **`/docs`**
+> → Save
+
+配好后验证：
+
+```bash
+curl -sL -o /dev/null -w "%{http_code}\n" --max-time 28 "https://<owner>.github.io/<repo>/index.json"
+# 期望 200；刚配置可能要等 1–2 分钟
+```
+
+需要 `docs/.nojekyll`（否则 Pages 跑 Jekyll 会改写文件名）。
+
+**例外**：C. preset 型（有 `presets/` 目录）不是插件，**没有市场索引，也不需要 Pages**。
+
+返回 200 即表示 Pages 已生效（首次配置可能要等 1–2 分钟）。
+
+### 6.4 发版成功后必须汇报（固定格式）
+
+每次发版完成，在会话里按下面格式汇报，**7 个字段一个都不能少**：
+
+````markdown
+## X.Y.Z 已发布
+
+| 项目 | 值 |
+|---|---|
+| 提交 | `<sha>` 提交信息 |
+| 版本 | `X.Y.Z` |
+| Tag | `vX.Y.Z` |
+| Tag commit | `<sha>` |
+| Release | https://github.com/<owner>/<repo>/releases/tag/vX.Y.Z |
+| 市场索引 | `<sha>`（索引提交）+ https://<owner>.github.io/<repo>/index.json |
+| 安装包 | `docs/pkg/<repo>-X.Y.Z.tgz`（sha256: `<摘要>`）；无 tgz 的仓库写「Actions 现场 npm pack」 |
+
+```text
+<sha> release: X.Y.Z 概述
+<sha> chore: publish X.Y.Z in the docs market index
+```
+````
+
+汇报前逐项**回读验证**，不能只贴命令输出：
+
+```bash
+git ls-remote --tags origin "refs/tags/vX.Y.Z"   # tag 真在远端
+git rev-parse "vX.Y.Z^{commit}"                   # Tag commit
+curl -sL -o /dev/null -w "%{http_code}\n" --max-time 28 \
+  "https://<owner>.github.io/<repo>/index.json"    # 索引 200
+```
+
+**安装包按仓库区分**（已核实）：
+
+| 仓库 | 安装包形态 |
+|---|---|
+| **B. notes 文件型** | `docs/pkg/*.tgz` 入库，索引带 `tgzSha256` |
+| **A. CHANGELOG 型**、**C. preset 型** | 不入库，Release 附件由 Actions `npm pack` 现场打包 |
+
+**普通提交**（不发版）不用套上表，只报两项：
+
+```text
+提交：<sha> <提交信息>
+内容：一句话说明改了什么
+```
+
+不适用的字段**不要写成「无」硬凑** —— 没发版就没有版本/tag/Release/索引/安装包，直接不列。
+
+## 七、工作流 D：普通代码项目
+
+**既不是 DSH 插件、也不是 skill 的代码项目**（Python/Go/Rust/Node 工具、脚本集合等）。
+
+### 7.1 项目类型识别（排除法）
+
+`release-check.sh` 自动判断，也可用 `--type` 显式指定：
+
+| 判定 | 条件 |
+|---|---|
+| DSH 插件 | 有 `cordis.patch.yml`，或 `package.json` 含 `dsh` 字段 |
+| 技能仓库 | 根目录有 `SKILL.md` |
+| **普通代码项目** | **以上都不是** |
+
+```bash
+bash "$HOME/.dsh/skills/git-release/scripts/release-check.sh" v1.2.3 . --type general
+```
+
+### 7.2 初始化新项目（推荐用脚本）
+
+```bash
+bash "$HOME/.dsh/skills/git-release/scripts/init-repo.sh" <仓库名> --lang python|node|rust|go|generic
+```
+
+一条命令做四件事：建目录 → `git init -b main` → 配 **local** 身份 → 生成 `.gitignore` → 首次提交。
+
+**为什么用脚本**：普通项目最常见的污染是把 `__pycache__/`、`.venv/`、`target/`、编译产物提交进去。
+脚本生成的 `.gitignore` 已覆盖多语言常见项。
+
+### 7.3 版本号：按项目实际，不强制
+
+`release-check.sh` 会自动读版本文件，**读不到不报错**，以 git tag 为准：
+
+| 语言 | 版本来源 |
+|---|---|
+| Node | `package.json` → `version` |
+| Python | `pyproject.toml` 的 `version = "x.y.z"` |
+| Rust | `Cargo.toml` 的 `version = "x.y.z"` |
+| 通用 | `VERSION` 文件 |
+| 都没有 | 纯用 git tag（如 Go 项目） |
+
+tag 建议用 `vX.Y.Z`，但**不强制** —— 若项目用别的格式（如 `2026.12.12`），脚本只校验不重名。
+
+### 7.4 发版
+
+```bash
+branch="$(git symbolic-ref --short HEAD)"
+
+git push origin "$branch"          # 1. 推代码
+git tag -a "vX.Y.Z" -m "..."       # 2. 注释 tag（不要轻量 tag）
+git push origin "vX.Y.Z"           # 3. 单独推 tag
+```
+
+**GitHub Release 可选**：普通项目不一定发 Release。
+- 需要 → 加 `.github/workflows/release.yml`
+- 不需要 → 打到 tag 就结束，属正常
+
+**没有的东西别硬凑**：市场索引、Pages、安装包 tgz 都是插件专属，普通项目不涉及。
+
+### 7.5 汇报格式（简化版）
+
+```text
+提交：<sha> <提交信息>
+版本：vX.Y.Z（或「仅 tag，无版本文件」）
+Tag：vX.Y.Z
+Tag commit：<sha>
+Release：<链接>（没有就不列这一行）
+```
+
+## 八、失败怎么处理
+
+| 报错 | 含义 | 做法 |
+|---|---|---|
+| `could not read Username` / `Recv failure` / `443 超时` | remote 是 HTTPS，本机走不通 | 改 SSH：`git remote set-url origin git@github.com:...` |
+| `Permission denied (publickey)` | SSH key 未加载 | 让用户处理，不要猜密码 |
+| `empty ident name` | 没配 git 身份 | 见第一节 |
+| `! [rejected]` / `non-fast-forward` | 远端有新提交 | **停下问用户**，不要 force |
+| `nothing to commit` | 没有实际改动 | 确认是否真的改过文件 |
+| `tag already exists` | 版本号重复 | 换新版本号，不要 `-f` |
+
+抢救已丢失的改动见 `references/recovery.md`（`git reflog` 是第一手段）。
+
+## 九、汇报纪律
+
+- 推送成功要**回读验证**（`git status` / `git ls-remote`），不能只看命令退出码
+- 失败要**如实报告原始报错**，不许说「应该成功了」
+- 涉及 force / 改历史 / 删 tag，必须先获得用户明确同意
+
+## 参考文件
+
+- `references/pitfalls.md` — 本机真实踩过的 9 个坑，含报错原文与正确做法
+- `references/release.md` — 发版详解：tag 时序、Pages、市场索引、Actions 触发条件
+- `references/recovery.md` — 误操作抢救手册
+- `scripts/preflight.sh` — 提交前只读体检
+- `scripts/release-check.sh` — 发版前只读校验（自动识别插件 / 技能 / 普通项目）
+- `scripts/init-repo.sh` — 初始化新仓库骨架（建目录、配身份、生成 `.gitignore`、首次提交）

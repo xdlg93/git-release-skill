@@ -1,0 +1,162 @@
+# git-release
+
+一个给 AI agent 用的 git 技能：把真实踩过的 git 坑，变成 agent 每次动手前必须执行的检查。
+
+**不绑定特定 agent** —— Claude Code、Cursor、Codex、DSH 等都能用。脚本只依赖 bash + git + node。
+
+## 它解决什么问题
+
+Agent 做 git 操作时反复出同一类事故：
+
+- 想「撤销一个文件的改动」，顺手 `git checkout client.js`，**把整个未提交的工作丢了**
+- 为了「回到上一个版本」，`git reset --hard` + 删远端 tag + force push，历史彻底乱掉
+- 发版时 tag 和 `release.yml` 同批推送，**GitHub Release 静默丢失**
+- 工作流只写 `main`，仓库默认分支却是 `master`，触发路径从未生效
+- 没配 `user.name`/`user.email`，`fatal: empty ident name`
+- remote 用 HTTPS，`Recv failure` / 443 超时
+
+这些都不是理论问题，每一条都有本机的真实事故记录，详见 [`references/pitfalls.md`](references/pitfalls.md)。
+
+## 它怎么工作
+
+**不是靠文档让人记住，而是靠脚本拦住。**
+
+```
+skills/git-release/
+├── SKILL.md              主流程 + 8 条红线
+├── references/
+│   ├── pitfalls.md       9 个真实坑，含报错原文
+│   ├── release.md        发版详解（tag 时序 / Pages / 市场索引）
+│   └── recovery.md       误操作抢救手册
+└── scripts/
+    ├── preflight.sh      提交前只读体检（多语言构建产物识别）
+    ├── release-check.sh  发版前只读校验（自动识别插件 / 技能 / 普通项目）
+    └── init-repo.sh      初始化新仓库骨架
+```
+
+`preflight.sh` 与 `release-check.sh` **只读、绝不修改仓库**，输出报告和退出码。
+`init-repo.sh` 会创建目录并首次提交（这是它的用途）。
+
+### preflight.sh 检查项
+
+| 检查 | 为什么 |
+|---|---|
+| 是否 git 仓库 | 防止在错误目录操作 |
+| 当前分支（不硬编码 main/master） | 本机两种分支名都在用 |
+| git 身份是否配置 | 否则 `empty ident name` |
+| remote 是否 SSH | HTTPS 在本机走不通 |
+| 工作区是否脏 | 提醒切勿 checkout/reset --hard |
+| 未解决冲突 | 带着冲突提交会留下标记 |
+| 暂存区是否有 `.env`/key | 防止密钥进仓库 |
+| 暂存区是否有已废弃的旧路径 | 迁移过家目录后旧路径会失效（可配置，见「本地配置」） |
+| 暂存区是否有 `node_modules`/构建产物 | 防止垃圾入库 |
+| 已跟踪文件里的历史敏感文件 | 历史遗留需人工处理 |
+| 与远端同步状态 | 落后时提示推送可能被拒 |
+
+### release-check.sh 检查项
+
+版本号与 tag 是否一致、CHANGELOG 段落是否存在且非空、tag 是否重复（本地+远端）、工作区是否干净、`release.yml` 是否监听 tag、**`release.yml` 是否已在远端默认分支上**（这一项专门防 Release 丢失）、市场索引脚本与 digest 校验、`.tgz` ignore 冲突。
+
+## 安装
+
+### 方式 A：软链接（推荐，单一事实源）
+
+```bash
+git clone <本仓库地址>
+ln -s "$PWD/git-release-skill" ~/.dsh/skills/git-release
+chmod +x git-release-skill/scripts/*.sh
+```
+
+改仓库源码 = 改技能，**立即生效**，不用同步。
+
+> 代价：在 DSH 界面里点开 `SKILL.md` 会提示「不是普通文件」（预览用 `lstat`，拒绝软链接）。
+> 不影响加载 —— skill 读取走 `realpath`，软链接能正常解析。
+
+### 方式 B：复制（界面可预览）
+
+```bash
+git clone <本仓库地址>
+cp -r git-release-skill ~/.dsh/skills/git-release
+chmod +x ~/.dsh/skills/git-release/scripts/*.sh
+```
+
+代价：改完仓库要记得重新 `cp`，否则技能目录是旧版。
+
+### 方式 C：只给某个工作区
+
+```bash
+cp -r git-release-skill <工作区>/.dsh/skills/git-release
+```
+
+### 其他 agent
+
+本技能不绑定 DSH，Claude Code、Cursor、Codex 等同样可用。把仓库放进对应 agent 的 skills 目录即可
+（很多 agent 也认 `~/.agents/skills/`）。脚本只依赖 bash + git + node，与宿主无关。
+
+## 用法
+
+Agent 在你说「提交 git」「打 tag」「发版」「更新市场索引」时会自动加载本技能，先跑体检再动手。
+
+也可以手动跑：
+
+```bash
+# 提交前
+bash ~/.dsh/skills/git-release/scripts/preflight.sh .
+
+# 发版前
+bash ~/.dsh/skills/git-release/scripts/release-check.sh v1.2.3
+
+# 初始化新仓库（普通代码项目）
+bash ~/.dsh/skills/git-release/scripts/init-repo.sh my-tool --lang python
+```
+
+## 覆盖三类仓库
+
+| 类型 | 识别依据 | 发版要求 |
+|---|---|---|
+| **DSH 插件** | `cordis.patch.yml` 或 `package.json` 的 `dsh` 字段 | tag + Release + 市场索引 + Pages |
+| **技能仓库** | 根目录 `SKILL.md` | tag；`package.json` 与 CHANGELOG 可选 |
+| **普通代码项目** | 以上都不是 | tag（注释 tag）；Release 可选 |
+
+`release-check.sh` 自动判断类型，只检查该类型适用的项。也可用 `--type plugin\|skill\|general` 显式指定。
+
+## 核心红线
+
+| 禁止 | 原因 |
+|---|---|
+| `git checkout <file>` / `git checkout -- .` | 静默丢弃未提交改动，无回收站 |
+| `git reset --hard` | 同上，且改写分支指针 |
+| `git clean -fd` | 删除未跟踪文件 |
+| `git add -A` / `git add .` | 会带进 `.env`、日志、构建产物 |
+| 对已存在的 tag 再 `git tag -a` | `fatal: tag already exists` |
+| `git push --force` | 除非用户明确同意 |
+
+## 环境假设
+
+脚本本身**不含任何个人账号或路径**，全部通过 `config.local.sh` 注入：
+
+```bash
+cp config.example.sh config.local.sh   # 按自己的环境修改
+```
+
+| 变量 | 用途 | 不设时 |
+|---|---|---|
+| `GIT_RELEASE_USER_NAME` / `_EMAIL` | 新建仓库时写入的身份 | 报错时给通用提示 |
+| `GIT_RELEASE_WORKSPACE` | 代码仓库根目录 | `$HOME/work` |
+| `GIT_RELEASE_LEGACY_PATHS` | 要拦截的废弃路径 | 跳过该检查 |
+| `GIT_RELEASE_PAGES_OWNER` | GitHub Pages 用户名 | 用 `<owner>` 占位 |
+
+**不创建该文件也能用** —— 通用检查全部生效，本机专属项用默认值或跳过。
+
+此外，本技能基于真实踩坑经历写成，部分约定是**经验选择**而非强制规范：
+
+- 建议 remote 用 SSH（HTTPS 在某些网络下不稳定）
+- 新仓库统一用 `main`；历史仓库 `main`/`master` 混用则保持原样
+- 无 `gh` CLI 时，Release 交给 GitHub Actions 发布
+
+其他 agent 使用时，把仓库放进对应 agent 的 skills 目录即可；`references/release.md` 里
+DSH 插件市场索引那几节可以直接忽略。
+
+## License
+
+MIT
