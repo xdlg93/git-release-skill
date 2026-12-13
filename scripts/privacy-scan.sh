@@ -8,6 +8,9 @@
 # 退出码: 0=无 FAIL  1=发现 FAIL
 #
 # 设计原则：
+#   - 只读：本脚本绝不修改仓库，只输出诊断报告
+#   - 只报告：修复动作由调用方（主 Agent）在用户确认后执行
+#   - 不阻断：退出码 1 只是信号，主 Agent 可跳过
 #   - 排除第三方代码（node_modules/vendor/min.js），否则误报爆炸
 #   - 分级：FAIL=确定泄露  WARN=疑似，需人判断
 #   - 行尾带 privacy-ok 注释的行跳过，用于豁免示例
@@ -166,9 +169,12 @@ echo
 if [ "$FAILS" -gt 0 ]; then
   printf '结果: \033[31m%d 项泄露\033[0m, %d 项待确认\n' "$FAILS" "$WARNS"
   echo
-  echo "处理方式："
-  echo "  - 移出暂存区: git restore --staged <文件>"
-  echo "  - 确认无害:   在行尾加注释 privacy-ok 后重新暂存"
+  echo "⚠ 本脚本只做诊断，未修改任何文件。"
+  echo "  请把上述清单交给主 Agent 决定如何处理，可选："
+  echo "    - 由主 Agent 修改代码/文档"
+  echo "    - 移出暂存区（主 Agent 执行 git restore --staged <文件>）"
+  echo "    - 确认无害后加 privacy-ok 豁免"
+  echo "    - 用户要求跳过，直接提交（本检查不构成阻断）"
   exit 1
 fi
 printf '结果: \033[32m通过\033[0m（%d 项待确认）\n' "$WARNS"
