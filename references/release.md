@@ -190,21 +190,28 @@ git push origin "$branch"
 
 编辑 `docs/index.json`，在 `versions` 数组新增一项，`source.commit` 填完整 SHA，然后提交。
 
-## 六、GitHub Pages 配置
+## 六、GitHub Pages 配置（必须由用户完成）
 
-- 发布方式：**Deploy from a branch**
-- Branch：该仓库的默认分支（`main` 或 `master`，**不要假设**）
-- Folder：**`/docs`**
-- 必须有 `docs/.nojekyll`（否则 Pages 跑 Jekyll 会改写文件名）
+**agent 做不了这件事**：无 GitHub token，`api.github.com/repos/.../pages` 也返回 `Not Found`。
+**不要猜、不要反复 curl、不要因为 API 报错就断定没开。**
 
-验证（把仓库名替换成实际值）：
+**请用户执行**：
+
+1. 仓库 → **Settings** → 左侧 **Pages**
+2. **Source**：**Deploy from a branch**
+3. **Branch**：仓库默认分支（**`main` 还是 `master` 让用户看仓库实际显示的分支名，不要替用户假设**）
+4. **Folder**：**`/docs`**
+5. **Save**
+6. 告诉 agent「已开好」
+
+**前提**：仓库里必须有 `docs/.nojekyll`（否则 Pages 跑 Jekyll 会改写文件名）。
+
+**用户回复后，agent 验证**：
 
 ```bash
-curl -s -o /dev/null -w "%{http_code}\n" https://<owner>.github.io/<repo>/index.json
-# 期望 200
+curl -sL -o /dev/null -w "%{http_code}\n" --max-time 28 https://<owner>.github.io/<repo>/index.json
+# 期望 200；首次部署要 1–2 分钟，不要连续探测
 ```
-
-验证返回 200 即表示 Pages 已生效（首次配置可能要等 1–2 分钟）。
 
 **注意**：C. preset 型不是插件，**没有**市场索引，不要给它配 Pages。
 

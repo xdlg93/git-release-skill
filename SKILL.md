@@ -147,7 +147,11 @@ git log --oneline -1
 
 ## 五、工作流 B：新仓库首次推送
 
-1. 让用户去 GitHub 手动建**空仓库**（不要勾 README / .gitignore / LICENSE），拿到链接
+> **第 1 步必须由用户完成，agent 不要代做、不要猜、不要反复试。**
+> 详见 §5.1「两件必须由用户做的事」。
+
+1. **请用户**去 GitHub 手动建**空仓库**（不要勾 README / .gitignore / LICENSE），
+   建好后请用户告知仓库地址。**在用户回复之前，不要尝试 `git push`**
 2. **仓库目录必须建在工作区里**：`$GIT_RELEASE_WORKSPACE/<仓库名>/`（默认 `$HOME/work`）
    —— **绝对不要**在 `~/.dsh/skills/` 或其他运行时目录里 `git init`
 3. 本地 `git init -b main`
@@ -206,6 +210,94 @@ ln -s "$GIT_RELEASE_WORKSPACE/<repo>" ~/.dsh/skills/<skill-name>
 
 所以 skill 目录用软链接：**加载正常**，只是**在界面里点开 `SKILL.md` 无法预览**。
 能接受这个代价就用软链接（推荐，避免双副本脱节）；想能在界面查看就用 `cp` 复制，但要记得改完重新复制。
+
+### 5.1 两件必须由用户做的事
+
+**agent 没有 GitHub 凭据，这两件事做不了。不要猜、不要试、不要假装做过了。**
+正确做法是：**把步骤讲清楚 → 请用户操作 → 等用户明确回复「已完成」→ 再继续。**
+
+---
+
+#### 第 1 件：新建空仓库（首次推送前）
+
+**时机**：本地已提交，准备第一次推送之前。
+
+**请用户执行**：
+
+1. 打开 <https://github.com/new>
+2. **Owner** 选自己的账号
+3. **Repository name** 填仓库名（与本地目录名一致）
+4. 可见性按需选择
+5. **不要勾选**「Add a README file」「Add .gitignore」「Choose a license」
+   —— 勾了会让远端已有提交，`git push` 会被拒绝
+6. 点 **Create repository**
+7. 把仓库地址告诉 agent
+
+**agent 在等待期间不要做**：
+
+- 反复 `git push` 试探（每次都会失败，浪费时间）
+- 尝试用 API / `gh` 创建（本机无 `gh`，也无 token）
+- 假定仓库已存在就往下走
+
+**用户回复后，agent 执行**：
+
+```bash
+git remote add origin git@github.com:<user>/<repo>.git
+git push -u origin main
+git ls-remote origin refs/heads/main   # 回读验证
+```
+
+---
+
+#### 第 2 件：开启 GitHub Pages（首次发版前）
+
+**时机**：首次发版之前。**只对需要市场索引的插件仓库（A/B 型）适用**；
+C 型 preset 与普通代码项目不需要。
+
+**请用户执行**：
+
+1. 打开仓库 → **Settings**
+2. 左侧选 **Pages**
+3. **Source** 选 **Deploy from a branch**
+4. **Branch** 选仓库的默认分支
+   —— ⚠️ **`main` 还是 `master` 由仓库决定，让用户看仓库实际显示的分支名再选**
+5. **Folder** 选 **`/docs`**
+6. 点 **Save**
+7. 告诉 agent「已开好」
+
+**agent 在等待期间不要做**：
+
+- 反复 `curl` 探测（Pages 首次部署要 1–2 分钟，频繁探测只会得到 404）
+- 尝试用 API 配置 Pages（需要 token 且权限不足，实测返回 `Not Found`）
+- 因为 API 返回 `Not Found` 就断定没开（API 结果不可靠，以实际访问为准）
+
+**用户回复后，agent 执行**：
+
+```bash
+curl -sL -o /dev/null -w "%{http_code}\n" --max-time 28 \
+  "https://<owner>.github.io/<repo>/index.json"
+# 期望 200；若仍 404 或超时，等 1–2 分钟再试一次，仍不行再问用户
+```
+
+---
+
+#### 请用户时的汇报模板
+
+```text
+接下来需要你做 2 件事（我做不了，因为没有 GitHub 凭据）：
+
+① 新建空仓库
+   打开 https://github.com/new
+   Owner 选 <你的账号>，名字填 <repo>
+   注意：不要勾 README / .gitignore / LICENSE
+   建好后把地址发我
+
+② 开启 Pages（发版前）
+   Settings -> Pages -> Source: Deploy from a branch
+   Branch: <仓库默认分支> -> Folder: /docs -> Save
+
+两件都做完后告诉我，我再继续推送 / 发版。
+```
 
 ## 六、工作流 C：DSH 插件发版
 
@@ -279,27 +371,29 @@ git tag -a "vX.Y.Z" -F docs/releases/vX.Y.Z.md
 
 Release 正文必须**有实质内容**，不能只剩 GitHub 自动生成的 `Full Changelog`。
 
-### 6.3 首次发版：让用户配 Pages
+### 6.3 首次发版：请用户开启 Pages
 
-**仓库第一次发版前，必须提醒用户手动配 Pages**（agent 无 GitHub token，做不了）：
+**这是必须由用户完成的操作，agent 做不了**（无 GitHub token，API 权限也不足）。
+完整步骤、等待期间的注意事项、请用户的汇报模板见 **§5.1 第 2 件**。
 
-> Settings → Pages → Source 选 **Deploy from a branch**
-> → Branch 选仓库默认分支（**`main` 或 `master`，不要猜**）
-> → Folder 选 **`/docs`**
-> → Save
+要点回顾：
 
-配好后验证：
+| 项 | 值 |
+|---|---|
+| 路径 | 仓库 → Settings → Pages |
+| Source | **Deploy from a branch** |
+| Branch | 仓库默认分支（**`main` 或 `master` 由用户看仓库实际分支名决定，不要猜**） |
+| Folder | **`/docs`** |
+| 前提文件 | `docs/.nojekyll` 必须存在（否则 Jekyll 会改写文件名） |
+
+**流程**：请用户操作 → 等用户回复「已开好」→ agent 再验证：
 
 ```bash
 curl -sL -o /dev/null -w "%{http_code}\n" --max-time 28 "https://<owner>.github.io/<repo>/index.json"
-# 期望 200；刚配置可能要等 1–2 分钟
+# 期望 200；刚配置要等 1–2 分钟，不要因为一次 404 就反复探测
 ```
 
-需要 `docs/.nojekyll`（否则 Pages 跑 Jekyll 会改写文件名）。
-
 **例外**：C. preset 型（有 `presets/` 目录）不是插件，**没有市场索引，也不需要 Pages**。
-
-返回 200 即表示 Pages 已生效（首次配置可能要等 1–2 分钟）。
 
 ### 6.4 发版成功后必须汇报（固定格式）
 

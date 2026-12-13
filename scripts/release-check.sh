@@ -346,10 +346,13 @@ if [ "$project_type" = "general" ]; then
   :  # 普通项目不需要 Pages
 elif [ -f docs/index.json ]; then
   if [ -z "$(git tag --list 'v*' 2>/dev/null)" ]; then
-    warn "首次发版：需用户在 GitHub 手动配置 Pages
-         Settings → Pages → Source: Deploy from a branch
-         → Branch: ${branch:-<默认分支>} → Folder: /docs → Save
-         配好后验证: curl -sL -o /dev/null -w '%{http_code}' https://<owner>.github.io/<repo>/index.json"
+    warn "首次发版：Pages 必须由【用户】手动开启（agent 无 token，做不了）
+         请用户执行：仓库 → Settings → Pages
+           Source: Deploy from a branch
+           Branch: ${branch:-<默认分支>}（让用户看仓库实际分支名，不要猜）
+           Folder: /docs  →  Save
+         ⚠ 等用户回复「已开好」后再验证，不要反复 curl 探测
+         验证: curl -sL -o /dev/null -w '%{http_code}' https://<owner>.github.io/<repo>/index.json"
     [ -f docs/.nojekyll ] || fail "缺少 docs/.nojekyll —— Pages 会跑 Jekyll 改写文件名"
   fi
 else
