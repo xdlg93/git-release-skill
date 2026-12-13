@@ -1,0 +1,207 @@
+# 隐私保护
+
+提交到公开仓库前，确保没有把个人或敏感信息带进去。**一旦推送到公开仓库，信息就收不回来了** —— 即使后续删除，仍可能被缓存、fork、爬虫抓取。
+
+---
+
+## 一、四类泄露
+
+### 1. 个人标识
+
+| 形态 | 例 |
+|---|---|
+| GitHub 用户名 | 代码里写死自己的账号 |
+| 邮箱 | 真实邮箱（非 noreply） |
+| 手机号 | `13812345678` <!-- privacy-ok 形态示例 --> |
+| 真实姓名 | 注释里的署名 |
+
+**为什么危险**：可被关联到你所有公开仓库、社交账号，用于社工攻击。
+
+### 2. 本机环境
+
+| 形态 | 例 |
+|---|---|
+| 绝对路径 | `/mnt/sda/xxx/...`、`/Users/xxx/...`、`C:\Users\xxx\...` |
+| 内网 IP | `192.168.x.x`、`10.x.x.x`、`172.16-31.x.x` |
+| 主机名 | `ps-G7466-M6` |
+| 目录结构 | 暴露你的项目组织方式 |
+
+**为什么危险**：泄露网络拓扑、设备型号、工作习惯。
+
+### 3. 凭据
+
+| 形态 | 例 |
+|---|---|
+| GitHub token | `ghp_...`、`github_pat_...` <!-- privacy-ok 形态示例 --> |
+| API key | `sk-...`、`AKIA...` <!-- privacy-ok 形态示例 --> |
+| 私钥 | `-----BEGIN PRIVATE KEY-----` <!-- privacy-ok 形态示例 --> |
+| remote 里的凭据 | `https://user:token@github.com/...` <!-- privacy-ok 形态示例 --> |
+
+**为什么危险**：直接可被利用，等同于交出账号。
+
+### 4. 业务信息
+
+| 形态 | 例 |
+|---|---|
+| 私有项目名 | 代码里引用未公开的仓库名 |
+| 内部服务地址 | 内网域名、端口 |
+| 客户/合作方名称 | 注释里的具体机构 |
+
+---
+
+## 二、扫描器怎么用
+
+```bash
+# 提交前（默认，只扫暂存区）
+bash scripts/privacy-scan.sh
+
+# 定期体检（扫全部已跟踪文件）
+bash scripts/privacy-scan.sh . --all
+
+# 开源前（扫全部历史提交，慢）
+bash scripts/privacy-scan.sh . --history
+```
+
+`preflight.sh` 已自动调用精简版，**提交时必过**。
+
+### 分级
+
+| 级别 | 含义 | 处理 |
+|---|---|---|
+| **FAIL** | 确定泄露 | 必须移除 |
+| **WARN** | 疑似，需人判断 | 确认无害后可豁免 |
+
+### 豁免
+
+**行级**：行尾加注释
+
+```markdown
+邮箱示例：someone@example.com  <!-- privacy-ok -->
+```
+
+**文件级**：`LICENSE`、`AUTHORS`、`COPYING` 默认豁免（版权署名属合理公开）。
+可在 `config.local.sh` 用 `GIT_RELEASE_PRIVACY_ALLOW_FILES` 调整。
+
+---
+
+## 三、误报从哪来
+
+扫描器**默认排除**第三方代码，否则误报会淹没真实问题：
+
+```
+node_modules/  vendor/  .git/  dist/  build/  target/
+.venv/  venv/  __pycache__/
+*.min.js  *.min.css
+图片/字体/压缩包/锁文件
+```
+
+**实测**：某依赖包 `asn1` 里有作者邮箱，若不排除，每次扫描都会报。
+
+---
+
+## 四、开源前自检清单
+
+```
+□ 无个人账号/邮箱/手机号/真实姓名
+□ 无本机绝对路径与内网 IP
+□ 无密钥/token/私钥
+□ remote 是 SSH 且不带凭据
+□ .gitignore 覆盖 .env / 密钥 / 日志 / 构建产物
+□ config.local.sh 之类本地配置已忽略
+□ 历史提交里也没有（跑 --history）
+```
+
+---
+
+## 五、配置与逻辑分离（本技能的做法）
+
+本技能自身就是范例：
+
+```
+仓库里（公开）              本地（不入库）
+config.example.sh    ←→    config.local.sh
+  占位符、默认值              真实账号、真实路径
+```
+
+**为什么这样设计**：
+
+- 别人克隆后**无需配置**即可用（默认值合理）
+- 你本地填上自己的值，检查更精准
+- 仓库里永远没有个人信息
+
+**做任何要开源的脚本/工具时，都该这样分层。**
+
+---
+
+## 六、已经泄露了怎么办
+
+### 1. 先止损
+
+**改密钥 > 删文件**。文件删了历史里还在，密钥吊销才是真止损。
+
+- token/key → 立刻去平台吊销并重新生成
+- 密码 → 立刻改
+
+### 2. 判断影响范围
+
+```bash
+# 看是否真的推上去了
+git log --all -S "要查的内容" --oneline
+
+# 扫历史
+bash scripts/privacy-scan.sh . --history
+```
+
+### 3. 清理历史
+
+**只能改历史，不能靠新提交删除**。工具：`git filter-repo`（推荐）或 BFG。
+
+```bash
+# 安装
+uv tool install git-filter-repo
+
+# 替换敏感词（准备 replace.txt：旧内容==>新内容）
+git filter-repo --replace-text replace.txt
+
+# 强推
+git push --force --all
+git push --force --tags
+```
+
+### 4. 注意
+
+- **强推会影响所有协作者**，需提前通知
+- 已 fork 的仓库仍保留旧历史
+- GitHub 可能缓存旧 commit（可申请清理）
+
+### 5. 最彻底：重建历史
+
+仓库很新、提交不多时，**直接删 `.git` 重建**比 filter-repo 更干净：
+
+```bash
+# 先备份！
+cp -a <repo> <repo>-backup-$(date +%Y%m%d)
+
+rm -rf .git
+git init -b main
+git config --local user.name "你的名字"
+git config --local user.email "你的邮箱"
+git add <逐个指定文件，不要 -A>
+git commit -m "..."
+git remote add origin git@github.com:<user>/<repo>.git
+git push --force origin main
+```
+
+本技能仓库就用过这个方案：7 个提交含个人信息 → 重建为 1 个干净提交。
+
+---
+
+## 七、常见误区
+
+| 误区 | 事实 |
+|---|---|
+| 「删掉文件就没事了」 | 历史里还在，`git log -p` 能查到 |
+| 「私有仓库不怕」 | 以后转公开、或加协作者，就泄露了 |
+| 「没人会看我的仓库」 | 爬虫持续扫描 GitHub 公开仓库找密钥 |
+| 「用 `.gitignore` 就够了」 | 只防新文件，防不住已经 `git add` 的 |
+| 「noreply 邮箱也一样」 | `@users.noreply.github.com` 是**设计上公开**的，安全 |

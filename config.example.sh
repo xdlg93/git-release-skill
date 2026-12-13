@@ -27,3 +27,17 @@ GIT_RELEASE_LEGACY_PATHS=""
 # ── 是否需要 Pages / 市场索引 ─────────────────────────────────────
 # 仅 DSH 插件需要。普通项目与技能仓库留空即可。
 GIT_RELEASE_PAGES_OWNER=""
+
+# ── 隐私保护 ──────────────────────────────────────────────────────
+# 你自己的账号/邮箱/真实姓名，提交时会被拦截。
+# 多个用空格分隔；留空则跳过「精准匹配」这一项（通用密钥/邮箱检查仍然生效）。
+# 例：GIT_RELEASE_PRIVATE_TERMS="yourname your@email.com"  # privacy-ok 占位示例
+GIT_RELEASE_PRIVATE_TERMS=""
+
+# 通用个人信息（邮箱/手机号/内网IP）的处理方式：
+#   留空  → 只警告，人工判断（推荐）
+#   非空  → 直接判为泄露（严格模式，文档里写示例邮箱也会被拦）
+GIT_RELEASE_PRIVACY_STRICT=""
+
+# 允许公开署名的文件（正则）。LICENSE 的版权署名属合理公开。
+GIT_RELEASE_PRIVACY_ALLOW_FILES="LICENSE|LICENSE\.|AUTHORS|COPYING"

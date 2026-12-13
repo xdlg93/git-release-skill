@@ -25,11 +25,13 @@ Agent 做 git 操作时反复出同一类事故：
 skills/git-release/
 ├── SKILL.md              主流程 + 8 条红线
 ├── references/
-│   ├── pitfalls.md       9 个真实坑，含报错原文
+│   ├── pitfalls.md       10 个真实坑，含报错原文
+│   ├── privacy.md        隐私保护（四类泄露 / 开源自检 / 泄露后清理）
 │   ├── release.md        发版详解（tag 时序 / Pages / 市场索引）
 │   └── recovery.md       误操作抢救手册
 └── scripts/
-    ├── preflight.sh      提交前只读体检（多语言构建产物识别）
+    ├── preflight.sh      提交前只读体检（多语言构建产物 + 隐私扫描）
+    ├── privacy-scan.sh   隐私扫描（暂存区 / 全部文件 / 历史）
     ├── release-check.sh  发版前只读校验（自动识别插件 / 技能 / 普通项目）
     └── init-repo.sh      初始化新仓库骨架
 ```
@@ -108,7 +110,26 @@ bash ~/.dsh/skills/git-release/scripts/release-check.sh v1.2.3
 
 # 初始化新仓库（普通代码项目）
 bash ~/.dsh/skills/git-release/scripts/init-repo.sh my-tool --lang python
+
+# 隐私扫描（提交前 / 开源自检 / 查历史）
+bash ~/.dsh/skills/git-release/scripts/privacy-scan.sh
+bash ~/.dsh/skills/git-release/scripts/privacy-scan.sh . --all
+bash ~/.dsh/skills/git-release/scripts/privacy-scan.sh . --history
 ```
+
+## 隐私保护
+
+推到公开仓库后信息**收不回来**。本技能会在提交时自动扫描四类泄露：
+
+| 类别 | 例 | 级别 |
+|---|---|---|
+| 个人标识 | 账号、真实邮箱、手机号 | 配置后 FAIL |
+| 本机环境 | 绝对路径、内网 IP | 旧路径 FAIL / 其余 WARN |
+| 凭据 | `ghp_…`、`sk-…`、私钥、remote 里的 token | **FAIL** |
+| 业务信息 | 私有项目名、内网地址 | 人工判断 |
+
+扫描器默认排除 `node_modules/` 等第三方代码；支持 `privacy-ok` 行级豁免与 `LICENSE` 文件级豁免。
+详见 [references/privacy.md](references/privacy.md)。
 
 ## 覆盖三类仓库
 
@@ -145,6 +166,8 @@ cp config.example.sh config.local.sh   # 按自己的环境修改
 | `GIT_RELEASE_WORKSPACE` | 代码仓库根目录 | `$HOME/work` |
 | `GIT_RELEASE_LEGACY_PATHS` | 要拦截的废弃路径 | 跳过该检查 |
 | `GIT_RELEASE_PAGES_OWNER` | GitHub Pages 用户名 | 用 `<owner>` 占位 |
+| `GIT_RELEASE_PRIVATE_TERMS` | 要拦截的自己的账号/邮箱 | 跳过精准匹配 |
+| `GIT_RELEASE_PRIVACY_STRICT` | 通用个人信息是否算泄露 | 只警告 |
 
 **不创建该文件也能用** —— 通用检查全部生效，本机专属项用默认值或跳过。
 

@@ -86,6 +86,8 @@ git config --local user.email "你的邮箱"
 | `git push --force` | 除非用户明确要求并说明原因 |
 | 硬编码 `main` / `master` | 本机两个分支名都有在用，见下文 |
 | 硬编码废弃的旧路径 | 迁移过家目录的机器会失效；一律用 `$HOME` 或配置里的新路径 |
+| 把个人账号/邮箱/路径写进要开源的代码 | 推送后收不回来，见第九章 |
+| 在 remote URL 里放 token | 会写进 `.git/config`，分享仓库即泄露 |
 
 需要撤销工作区改动时，正确做法是 **先 `git stash` 或先提交**，再操作。
 
@@ -407,7 +409,69 @@ Release：<链接>（没有就不列这一行）
 
 抢救已丢失的改动见 `references/recovery.md`（`git reflog` 是第一手段）。
 
-## 九、汇报纪律
+## 九、隐私保护（公开仓库必看）
+
+**推送到公开仓库后信息收不回来** —— 即使后续删除，仍可能被缓存、fork、爬虫抓取。
+所以提交前必须检查，而不是泄露后再补救。
+
+### 9.1 提交前必跑
+
+```bash
+bash "$HOME/.dsh/skills/git-release/scripts/privacy-scan.sh"           # 暂存区（默认）
+bash "$HOME/.dsh/skills/git-release/scripts/privacy-scan.sh" . --all  # 全部已跟踪文件
+```
+
+`preflight.sh` 已自动调用，**提交时必过**。
+
+### 9.2 四类泄露
+
+| 类别 | 例 | 级别 |
+|---|---|---|
+| **个人标识** | 账号、真实邮箱、手机号、真实姓名 | 配置后 FAIL |
+| **本机环境** | 绝对路径、内网 IP、主机名 | 旧路径 FAIL / 其余 WARN |
+| **凭据** | `ghp_…`、`sk-…`、私钥、remote 里的 token | **FAIL** |
+| **业务信息** | 私有项目名、内网服务地址 | 人工判断 |
+
+### 9.3 红线
+
+- **绝不**把个人账号/邮箱/路径硬编码进要开源的代码
+- **绝不**在 remote URL 里放 token（会写进 `.git/config`）
+- **绝不**在公开仓库提交 `.env`、密钥、私钥
+- 需要本机信息时，**通过 `config.local.sh` 注入**，仓库里只留 `config.example.sh` 模板
+
+### 9.4 配置与逻辑分离
+
+本技能自身就是范例：
+
+```
+仓库里（公开）              本地（不入库，已 gitignore）
+config.example.sh    ←→    config.local.sh
+  占位符、默认值              真实账号、真实路径
+```
+
+别人克隆后**无需配置**即可用；你本地填上自己的值，检查更精准。
+**做任何要开源的脚本/工具时，都该这样分层。**
+
+### 9.5 误报与豁免
+
+扫描器默认排除 `node_modules/`、`vendor/`、`dist/`、`*.min.js` 等第三方代码。
+
+- **行级豁免**：行尾加 `privacy-ok` 注释
+- **文件级豁免**：`LICENSE`、`AUTHORS`、`COPYING` 默认放行（版权署名属合理公开）
+
+### 9.6 已经泄露了怎么办
+
+**先吊销密钥，再清理历史** —— 删文件没用，历史里还在。
+
+```bash
+git log --all -S "要查的内容" --oneline   # 确认是否真推上去了
+bash scripts/privacy-scan.sh . --history  # 扫历史
+```
+
+清理历史用 `git filter-repo`；仓库很新时**直接删 `.git` 重建**更彻底。
+详见 `references/privacy.md`。
+
+## 十、汇报纪律
 
 - 推送成功要**回读验证**（`git status` / `git ls-remote`），不能只看命令退出码
 - 失败要**如实报告原始报错**，不许说「应该成功了」
@@ -415,9 +479,11 @@ Release：<链接>（没有就不列这一行）
 
 ## 参考文件
 
-- `references/pitfalls.md` — 本机真实踩过的 9 个坑，含报错原文与正确做法
+- `references/pitfalls.md` — 真实踩过的 10 个坑，含报错原文与正确做法
+- `references/privacy.md` — 隐私保护：四类泄露、开源自检清单、泄露后怎么清
 - `references/release.md` — 发版详解：tag 时序、Pages、市场索引、Actions 触发条件
 - `references/recovery.md` — 误操作抢救手册
-- `scripts/preflight.sh` — 提交前只读体检
+- `scripts/preflight.sh` — 提交前只读体检（含隐私扫描）
+- `scripts/privacy-scan.sh` — 隐私扫描（暂存区 / 全部文件 / 历史）
 - `scripts/release-check.sh` — 发版前只读校验（自动识别插件 / 技能 / 普通项目）
 - `scripts/init-repo.sh` — 初始化新仓库骨架（建目录、配身份、生成 `.gitignore`、首次提交）

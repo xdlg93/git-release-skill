@@ -190,6 +190,16 @@ if [ -n "$remote_url" ] && [ -n "$branch" ]; then
   fi
 fi
 
+# 10. 隐私信息（调用 privacy-scan.sh，只统计 FAIL 级）
+if [ -x "$SCRIPT_DIR/privacy-scan.sh" ] && [ -n "$staged" ]; then
+  if privacy_out="$(bash "$SCRIPT_DIR/privacy-scan.sh" . --staged 2>&1)"; then
+    pass "隐私扫描通过"
+  else
+    fail "隐私扫描发现泄露：
+$(printf '%s\n' "$privacy_out" | grep -E '^  \x1b\[31m|^         ' | head -8 | sed 's/^  /       /')"
+  fi
+fi
+
 echo
 if [ "$FAILS" -gt 0 ]; then
   printf '结果: \033[31m%d 项失败\033[0m, %d 项警告 —— 先处理失败项再提交\n' "$FAILS" "$WARNS"
