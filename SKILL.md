@@ -461,6 +461,31 @@ curl -sL -o /dev/null -w "%{http_code}\n" --max-time 28 \
 bash "$HOME/.dsh/skills/git-release/scripts/release-check.sh" v1.2.3 . --type general
 ```
 
+#### 插件标识缺失会被误判（已加检查）
+
+判定靠的是**显式标识**。如果新建的插件仓库忘了加 `cordis.patch.yml` 和 `package.json` 的 `dsh` 字段，
+它会被当成「普通项目」，**静默跳过市场索引、Pages、Release 工作流等全部插件检查** —— 发版流程会走错分支。
+
+`release-check.sh` 会检测「像插件但没标识」的情况并 **FAIL**，判据是以下任一：
+
+| 迹象 | 说明 |
+|---|---|
+| 存在 `docs/index.json` | 市场索引文件，只有插件才有 |
+| `package.json` 的 `keywords` 含 `dsh-plugin` | 插件惯例标注 |
+| 依赖 `@deepseek-ai/schemastery` | DSH 插件 Config 必用 |
+
+修复二选一：
+
+```bash
+# a) 补 cordis.patch.yml
+touch cordis.patch.yml
+
+# b) 或在 package.json 里声明
+#   "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+```
+
+**确实不是插件**时，用 `--type general` 显式指定即可跳过该告警。
+
 ### 7.2 初始化新项目（推荐用脚本）
 
 ```bash

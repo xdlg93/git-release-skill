@@ -70,6 +70,47 @@ else
   esac
 fi
 
+# 0a. 插件标识完整性：像插件却没标识，会被误判为普通项目
+#     误判后果：跳过市场索引 / Pages / Release 工作流等全部插件专属检查，
+#     发版流程会静默走错分支。
+# 用户显式指定类型时尊重其判断，不做自动推断告警
+if [ -n "$force_type" ] && [ "$force_type" != "__NEXT__" ]; then
+  :  # 已显式指定，跳过
+elif [ "$project_type" != "plugin" ]; then
+  looks_like_plugin=""
+  [ -f docs/index.json ] && looks_like_plugin="docs/index.json（市场索引）"
+  if [ -z "$looks_like_plugin" ] && [ -f package.json ] && node -e '
+      const fs = require("fs");
+      try {
+        const p = JSON.parse(fs.readFileSync("package.json","utf8"));
+        const kws = Array.isArray(p.keywords) ? p.keywords : [];
+        process.exit(kws.includes("dsh-plugin") ? 0 : 1);
+      } catch (e) { process.exit(1); }
+    ' 2>/dev/null; then
+    looks_like_plugin="package.json 的 keywords 含 dsh-plugin"
+  fi
+  if [ -z "$looks_like_plugin" ] && [ -f package.json ] && node -e '
+      const fs = require("fs");
+      try {
+        const p = JSON.parse(fs.readFileSync("package.json","utf8"));
+        const d = p.dependencies || {}, pd = p.peerDependencies || {};
+        process.exit((d["@deepseek-ai/schemastery"] || pd["@deepseek-ai/schemastery"]) ? 0 : 1);
+      } catch (e) { process.exit(1); }
+    ' 2>/dev/null; then
+    looks_like_plugin="依赖 @deepseek-ai/schemastery"
+  fi
+
+  if [ -n "$looks_like_plugin" ]; then
+    fail "疑似 DSH 插件但缺少插件标识：检测到 $looks_like_plugin，
+         但既没有 cordis.patch.yml，package.json 也没有 dsh 字段。
+         这会被当成普通项目，跳过市场索引 / Pages / Release 等插件检查。
+         修复：二选一 ——
+           a) 补 cordis.patch.yml
+           b) 在 package.json 加 \"dsh\": { \"bundle\": { \"patch\": \"./cordis.patch.yml\" } }
+         若确实不是插件，请显式指定: --type general"
+  fi
+fi
+
 # 0b. 读取版本号（多语言，读不到不报错）
 read_version() {
   # Node

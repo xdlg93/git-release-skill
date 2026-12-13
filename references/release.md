@@ -46,6 +46,11 @@ bash "$HOME/.dsh/skills/git-release/scripts/release-check.sh" vX.Y.Z
 [ -d presets ] && echo "C. preset 型"
 ```
 
+> **前提：仓库必须被识别为「DSH 插件」**，判据是 `cordis.patch.yml` 或 `package.json` 的 `dsh` 字段。
+> 缺了任一标识，仓库会被当成普通项目，**上面三种形态的判断和插件专属检查会全部跳过**。
+> `release-check.sh` 会检测「像插件但没标识」（有 `docs/index.json` / keywords 含 `dsh-plugin` /
+> 依赖 `@deepseek-ai/schemastery`）并 FAIL 提示修复。
+
 三个关键差异：
 
 1. **默认分支**：`main` 与 `master` 都可能 —— 命令里一律 `$(git symbolic-ref --short HEAD)`，不要硬编码
