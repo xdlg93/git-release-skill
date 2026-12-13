@@ -79,10 +79,14 @@ CHANGELOG 格式（`release-notes.mjs` 按此解析）：
 
 ## 三、提交与打 tag
 
+> **B. notes 文件型必读**：`release.yml` 是从 **tag 指向的那个提交**里找 tgz 挂到 Release 的。
+> 如果 tag 先打、tgz 后提交，**Release 的 assets 会是空的**，只能靠改 notes 再触发一次工作流补救。
+> 所以 B 型必须在打 tag **之前**把 tgz 提交进去。详见 3.1。
+
 ```bash
 branch="$(git symbolic-ref --short HEAD)"
 
-# 1. 提交代码
+# 1. 提交代码（B 型还要在这里一并提交 tgz，见 3.1）
 git add package.json CHANGELOG.md index.js client.js ...
 git commit -m "release: X.Y.Z 一句话概述"
 
@@ -103,6 +107,53 @@ git push origin "vX.Y.Z"
 ```
 
 **第 3 步和第 5 步必须是两条独立命令**，不要写成 `git push origin $branch vX.Y.Z`。
+
+### 3.1 B. notes 文件型：tgz 必须先于 tag 入库
+
+**顺序不能错**：
+
+```bash
+# ① 改版本号 + 写 CHANGELOG
+# ② 打包
+node scripts/pack-release.mjs          # 产出 docs/pkg/<name>-X.Y.Z.tgz
+
+# ③ 提交 tgz（关键！必须在打 tag 之前）
+git add package.json CHANGELOG.md docs/pkg/<name>-X.Y.Z.tgz
+git add docs/releases/vX.Y.Z.md
+git commit -m "release: X.Y.Z 一句话概述"
+
+# ④ 确认 tgz 已入库且无未提交改动
+git ls-files docs/pkg/<name>-X.Y.Z.tgz      # 必须能列出
+git status --short docs/pkg/                 # 必须为空
+
+# ⑤ 打 tag —— 此时 tag 指向的提交里已经含 tgz
+git tag -a "vX.Y.Z" -F docs/releases/vX.Y.Z.md
+git push origin "$branch"
+git push origin "vX.Y.Z"
+
+# ⑥ 等 Actions 跑完，Release 的 assets 应含 tgz
+# ⑦ 再生成并提交市场索引
+node scripts/publish-market-index.mjs --commit "$(git rev-parse vX.Y.Z)"
+node scripts/verify-index-digests.mjs
+git add docs/index.json && git commit -m "chore: publish X.Y.Z in the plugin market index"
+git push origin "$branch"
+```
+
+**`release-check.sh` 会拦截这三种情况**（B 型）：
+
+| 情况 | 结果 |
+|---|---|
+| `docs/pkg/<name>-<目标版本>.tgz` 不存在 | ✗ 缺少本次版本的安装包 |
+| 文件在磁盘但未 `git add` | ✗ 存在于磁盘但未入库 |
+| 已入库但有未提交改动 | ✗ 有未提交改动 |
+
+**A/C 型不受影响**：它们的 tgz 由 Actions 现场 `npm pack`，不入库。
+
+### 3.2 如果已经踩了坑（Release assets 为空）
+
+补救办法：改一下 `docs/releases/vX.Y.Z.md` 并推送，触发工作流的 `paths: docs/releases/**` 分支，
+它会重新读取该 tag 的 notes 并上传 tgz。**但前提是 tgz 已经在这个 tag 的提交里** ——
+否则补救也挂不上，只能等下个版本按正确顺序走。
 
 ## 四、确认 Release 已生成
 

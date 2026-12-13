@@ -218,6 +218,52 @@ WORKSPACE="${GIT_RELEASE_WORKSPACE:-$HOME/work}"
 
 ---
 
+## 坑 11：tag 打在 tgz 入库之前 → Release 的 assets 为空
+
+**后果**：Release 页面建出来了，但**没有安装包附件**（`assets: 0`），
+只能靠改 notes 再触发一次工作流补救。
+
+**当时发生了什么**（一次真实的首发）：
+
+```
+13:57:50  01d9def  feat: 插件代码
+14:03:47  3b86a87  chore: 加发版脚手架        ← tag v0.1.0 打在这里
+14:06:55  cc51438  chore: 发布市场索引（含 tgz）← 安装包这时才提交
+```
+
+`release.yml` 的逻辑是：
+
+```bash
+CANONICAL="<name>-${TAG#v}.tgz"
+if [ -f "docs/pkg/${CANONICAL}" ]; then     # ← 在 tag 指向的提交里找
+  gh release upload "${TAG}" "docs/pkg/${CANONICAL}" --clobber
+fi
+```
+
+tag 指向的提交里**根本没有 tgz**，`-f` 判断失败，上传被跳过。
+
+**根因**：按「提交代码 → 打 tag」的常规顺序走，忘了 tgz 也必须在 tag 之前入库。
+
+**正确做法**（仅 **B. notes 文件型**，即 tgz 入库的仓库）：
+
+```bash
+node scripts/pack-release.mjs              # ① 打包
+git add docs/pkg/<name>-X.Y.Z.tgz ...      # ② 提交 tgz
+git commit -m "release: X.Y.Z ..."
+git ls-files docs/pkg/<name>-X.Y.Z.tgz     # ③ 确认已入库
+git tag -a "vX.Y.Z" -F docs/releases/vX.Y.Z.md   # ④ 再打 tag
+git push origin <branch> && git push origin vX.Y.Z
+```
+
+**A/C 型不受影响**：它们的 tgz 由 Actions 现场 `npm pack`，不入库。
+
+**检查**：`release-check.sh` 会拦截三种情况 —— 包不存在、包在磁盘未入库、包有未提交改动。
+
+**如果已经踩了**：改 `docs/releases/vX.Y.Z.md` 触发工作流刷新可以补救，
+**但前提是 tgz 已在那个 tag 的提交里**；否则只能等下个版本。
+
+---
+
 ## 附：其他已知的脆弱点
 
 | 现象 | 说明 |

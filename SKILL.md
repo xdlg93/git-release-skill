@@ -214,22 +214,29 @@ ln -s "$GIT_RELEASE_WORKSPACE/<repo>" ~/.dsh/skills/<skill-name>
 ```bash
 # 1. 改版本号 + 写 CHANGELOG（两者必须同步）
 # 2. 跑测试，必须全绿
-# 3. 提交代码
-git add <files>
+# 3. 【B. notes 文件型专属】先打包 tgz —— 必须在打 tag 之前
+node scripts/pack-release.mjs
+
+# 4. 提交代码（B 型连同 docs/pkg/<name>-X.Y.Z.tgz 一起提交）
+git add <files> [docs/pkg/<name>-X.Y.Z.tgz]
 git commit -m "release: X.Y.Z 概述"
 
-# 4. 打注释 tag（tag 名必须与 package.json 版本一致）
+# 5. 打注释 tag（tag 名必须与 package.json 版本一致）
 git tag -a "vX.Y.Z" -m "vX.Y.Z: 一句话"
 
-# 5. 先推代码，再单独推 tag（分开两次！）
+# 6. 先推代码，再单独推 tag（分开两次！）
 git push origin "$(git symbolic-ref --short HEAD)"
 git push origin "vX.Y.Z"
 
-# 6. 等 Actions 跑完，确认 Release 真的建出来了
-# 7. 生成并提交市场索引（如仓库有脚本）
+# 7. 等 Actions 跑完，确认 Release 建出且 assets 含 tgz
+# 8. 生成并提交市场索引（如仓库有脚本）
 ```
 
 发版前必跑 `release-check.sh`，校验版本号一致性、CHANGELOG 段落、tag 是否重复、工作流是否就位。
+
+> **B. notes 文件型最常踩的坑**：tag 打在 tgz 入库之前 → Release 建出来了但 **assets 为空**。
+> 因为 `release.yml` 是从 tag 指向的那个提交里找 tgz 的。
+> `release-check.sh` 会拦截这种情况；详见 `references/release.md` 3.1。
 
 ### 6.1 版本号规则
 
@@ -512,6 +519,42 @@ config.example.sh    ←→    config.local.sh
 - **行级豁免**：行尾加 `privacy-ok` 注释
 - **文件级豁免**：`LICENSE`、`AUTHORS`、`COPYING` 默认放行（版权署名属合理公开）
 
+### 9.5.1 被 `.gitignore` 忽略的目录也是盲区
+
+扫描器只看 **git 状态**，看不到被忽略的文件。但**文件仍在磁盘上**，
+一旦有人改了 `.gitignore`、用了 `git add -f`、或把目录打包分享，就会泄露。
+
+常见盲区：
+
+```
+docs/archive/        设计过程稿，常含真实内网 IP、主机名
+*.local.*            本地配置
+备份目录、临时导出   往往含完整环境信息
+```
+
+**做法**：把过程稿移入忽略目录前，先确认里面没有真实环境信息；
+开源前手动扫一遍：
+
+```bash
+# 扫磁盘上被忽略的文本文件
+grep -rInE '192\.168\.|10\.[0-9]+\.|/home/|/Users/' docs/archive/ 2>/dev/null
+```
+
+### 9.5.2 写示例时用什么地址
+
+示例里的 IP / 域名如果和作者真实环境重合，容易被误判为泄露。**统一用保留地址**：
+
+| 类型 | 该用 | 不要用 |
+|---|---|---|
+| IPv4 示例 | `192.0.2.1`、`198.51.100.1`、`203.0.113.1`（RFC 5737） | `192.168.1.1`、`10.0.0.1` <!-- privacy-ok 反例示例 --> |
+| IPv6 示例 | `2001:db8::1` | 真实地址 |
+| 域名示例 | `example.com`、`example.org` | 真实域名 |
+| 邮箱示例 | `you@example.com` | 真实邮箱 |
+| 主机名示例 | `host-a`、`server-1` | 真实主机名 |
+
+`192.0.2.0/24`、`198.51.100.0/24`、`203.0.113.0/24` 是 IETF 专门留给文档的，
+不会出现在真实网络中，因此**不会被扫描器判为内网 IP**。
+
 ### 9.6 已经泄露了怎么办
 
 **以下步骤需要用户确认后由你执行，本技能只提供诊断。**
@@ -535,7 +578,7 @@ bash scripts/privacy-scan.sh . --history  # 扫历史
 
 ## 参考文件
 
-- `references/pitfalls.md` — 真实踩过的 10 个坑，含报错原文与正确做法
+- `references/pitfalls.md` — 真实踩过的 11 个坑，含报错原文与正确做法
 - `references/privacy.md` — 隐私保护：四类泄露、开源自检清单、泄露后怎么清
 - `references/release.md` — 发版详解：tag 时序、Pages、市场索引、Actions 触发条件
 - `references/recovery.md` — 误操作抢救手册

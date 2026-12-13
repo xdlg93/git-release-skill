@@ -296,6 +296,43 @@ else
   pass "不使用市场索引（跳过）"
 fi
 
+# 9b. 关键：tgz 安装包必须在打 tag 之前入库（B. notes 文件型）
+#     原因：release.yml 从「tag 指向的提交」里找 tgz 挂到 Release。
+#     若 tag 先打、tgz 后提交，Release 的 assets 会是空的，只能靠改 notes 补救。
+if [ -f docs/releases ] || [ -d docs/releases ] || [ -d docs/pkg ]; then
+  # 用「目标版本」拼包名，不能用 package.json 当前版本
+  # （打 tag 前 package.json 可能已改，也可能还没改，两者都要对得上）
+  pkg_name="$(node -e '
+    try {
+      const p = JSON.parse(require("fs").readFileSync("package.json","utf8"));
+      process.stdout.write(p.name || "");
+    } catch (e) { process.stdout.write(""); }
+  ' 2>/dev/null)"
+  if [ -n "$pkg_name" ]; then
+    canonical="${pkg_name}-${version}.tgz"
+  else
+    canonical=""
+  fi
+  if [ -n "$canonical" ]; then
+    tgz_path="docs/pkg/$canonical"
+    # 已跟踪 = 会进入本次 tag 指向的提交
+    if git ls-files --error-unmatch "$tgz_path" >/dev/null 2>&1; then
+      pass "安装包已入库: $tgz_path"
+      # 还要确认它确实在本次将要提交的内容里（无未提交改动）
+      if ! git diff --quiet -- "$tgz_path" 2>/dev/null; then
+        fail "安装包有未提交改动: $tgz_path —— 先提交，否则 tag 指向旧包"
+      fi
+    elif [ -f "$tgz_path" ]; then
+      fail "安装包存在于磁盘但未入库: $tgz_path
+         必须先 git add 并提交，再打 tag。
+         否则 tag 指向的提交里没有 tgz，Release 的 assets 会是空的。"
+    else
+      fail "缺少本次版本的安装包: $tgz_path
+         先运行打包脚本（如 node scripts/pack-release.mjs），提交后再打 tag。"
+    fi
+  fi
+fi
+
 # 10. 提醒：.tgz 是否被 ignore（会漏掉发版包）
 if [ -f .gitignore ] && grep -qE '^\*\.tgz$' .gitignore; then
   pkg_files="$(git ls-files docs/pkg 2>/dev/null || true)"

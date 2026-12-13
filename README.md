@@ -25,7 +25,7 @@ Agent 做 git 操作时反复出同一类事故：
 skills/git-release/
 ├── SKILL.md              主流程 + 8 条红线
 ├── references/
-│   ├── pitfalls.md       10 个真实坑，含报错原文
+│   ├── pitfalls.md       11 个真实坑，含报错原文
 │   ├── privacy.md        隐私保护（四类泄露 / 开源自检 / 泄露后清理）
 │   ├── release.md        发版详解（tag 时序 / Pages / 市场索引）
 │   └── recovery.md       误操作抢救手册
