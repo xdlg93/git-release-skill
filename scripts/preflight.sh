@@ -123,6 +123,21 @@ $(printf '%s\n' "$risky" | sed 's/^/         /')"
     pass "暂存区无敏感文件"
   fi
 
+  # 7b. 暂存区是否混入开发产物（截图 / 日志 / 临时脚本 / 依赖）
+  #     这些不是源码，不该进版本库。图标目录与 docs/pkg 除外。
+  artifacts=$(printf '%s\n' "$staged" \
+    | grep -Ev '(^|/)(docs/icons|docs/pkg)/' \
+    | grep -Ei '\.(png|jpg|jpeg|gif|webp|bmp|ico)$|\.(log|log\.[0-9]+)$|(^|/)(node_modules|coverage|test-results|playwright-report|dist|build)/|(^|/)(tmp|temp|scratch|debug|dump)[-_].*|(^|/).*\.(tmp|bak|orig|rej)$' \
+    || true)
+  if [ -n "$artifacts" ]; then
+    fail "暂存区混入开发产物（非源码），请移出：
+$(printf '%s\n' "$artifacts" | sed 's/^/         /')
+         撤出：git restore --staged <文件>
+         建议：把这类文件加进 .gitignore（模板见 templates/standard.gitignore）"
+  else
+    pass "暂存区无开发产物（截图/日志/临时脚本）"
+  fi
+
   # 8. 暂存区是否含已废弃的旧路径（由 GIT_RELEASE_LEGACY_PATHS 配置，留空则跳过）
   #    只拦「真实使用」：排除 markdown 反引号内的规则描述与纯文档行。
   if [ -z "$LEGACY_PATHS" ]; then
@@ -149,6 +164,19 @@ $(printf '%s\n' "$legacy_hits" | head -5 | sed 's/^/         /')"
     else
       pass "暂存区无旧路径的实际使用（$LEGACY_PATHS）"
     fi
+  fi
+
+  # 8b. 仓库根目录是否散落产物（未暂存也提醒，避免下次 add 时误入）
+  #     只查仓库根，不递归；图标类与常规源码文件除外
+  stray=$(ls -p 2>/dev/null | grep -v '/' | grep -Ei \
+    '\.(png|jpg|jpeg|gif|webp|bmp|ico|log|tmp|bak|orig|rej)$|^(tmp|temp|scratch|debug|dump)[-_].*' \
+    || true)
+  if [ -n "$stray" ]; then
+    warn "仓库根目录有非源码文件（未暂存，但下次 git add 易误入）：
+$(printf '%s\n' "$stray" | sed 's/^/         /')
+         建议移到工作区 _scratch/ 或 <项目>-archive/，或加进 .gitignore"
+  else
+    pass "仓库根目录无散落产物"
   fi
 
   # 9. 是否暂存了依赖 / 构建产物（覆盖多种语言）

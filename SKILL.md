@@ -1,6 +1,6 @@
 ---
 name: git-release
-description: 在本机执行 git 提交、推送、打 tag、发 Release、更新插件市场索引时使用。覆盖日常迭代与 DSH 插件发版两种场景；内置本机真实踩过的坑（checkout 丢改动、reset 破坏历史、tag 与工作流时序、分支名混用、身份缺失、HTTPS 推送失败）与只读体检脚本。当用户说「提交 git」「打 tag」「发版」「更新市场索引」「推送到 GitHub」，或 agent 即将执行任何 git 写操作时，必须先加载本技能。
+description: 在本机执行 git 提交、推送、打 tag、发 Release、更新插件市场索引时使用。覆盖日常迭代与 DSH 插件发版两种场景；内置本机真实踩过的坑（checkout 丢改动、reset 破坏历史、tag 与工作流时序、分支名混用、身份缺失、HTTPS 推送失败）与只读体检脚本。提供标准 .gitignore 模板，自动排除截图、临时脚本、日志等非源码产物，并新增 .gitignore 模板。当用户说「提交 git」「打 tag」「发版」「更新市场索引」「推送到 GitHub」「哪些文件不该提交」「.gitignore」，或 agent 即将执行任何 git 写操作时，必须先加载本技能。
 ---
 
 # git-release
@@ -144,6 +144,117 @@ git log --oneline -1
 ```
 
 提交前若 `preflight.sh` 报「旧路径」违规，**先修掉再提交**（拦截哪些路径由 `GIT_RELEASE_LEGACY_PATHS` 决定）。
+
+### 4.1 只提交源码：排除开发产物
+
+会话在仓库里开发时，会顺手产生**截图、临时脚本、调试日志、测试导出**。
+这些**不是源码**，不该进版本库。三层防线：
+
+#### 第一层：`.gitignore`（推荐，一劳永逸）
+
+新仓库直接复制标准模板：
+
+```bash
+cp "$HOME/.dsh/skills/git-release/templates/standard.gitignore" .gitignore
+```
+
+模板已覆盖：
+
+| 类别 | 忽略 | 保留 |
+|---|---|---|
+| 依赖构建 | `node_modules/`、`dist/`、`build/` | — |
+| **截图** | `*.png` `*.jpg` `*.gif` `*.webp` | `icon.svg`、`docs/icons/**` |
+| **临时脚本** | `tmp-*`、`scratch-*`、`*.tmp` | — |
+| 日志调试 | `*.log`、`debug-*`、`dump-*` | — |
+| 测试产物 | `coverage/`、`test-results/` | `test/*.test.mjs` |
+| 运行数据 | `hosts.json`、`known_hosts.json` | — |
+| 密钥 | `.env`、`*.pem`、`secrets/` | `.env.example` |
+| 过程稿 | `docs/archive/`、`docs/方案-*.md` | `docs/*.md` |
+
+> ⚠️ 已有仓库**不要直接覆盖** `.gitignore`，先对比再合并：
+> ```bash
+> diff .gitignore "$HOME/.dsh/skills/git-release/templates/standard.gitignore"
+> ```
+
+#### 第二层：逐个 `git add`（红线已规定）
+
+```bash
+# ✅ 逐个指定
+git add index.js client.js package.json
+
+# ❌ 禁止
+git add -A
+git add .
+```
+
+#### 第三层：提交前复核（`preflight.sh` 会拦）
+
+```bash
+# 看暂存了什么
+git diff --cached --stat
+
+# 手工检查是否有不该提交的文件
+git diff --cached --name-only | grep -E '\.(png|jpg|log|tmp)$'
+# 有输出就说明混进了产物，用 git restore --staged <file> 撤出
+```
+
+**`preflight.sh` 的「暂存内容检查」会自动拦住**：截图、日志、临时脚本、`node_modules`。
+
+### 4.2 工作区目录规则：仓库目录 vs 非仓库目录
+
+工作区顶层目录分两类，**处理方式不同**：
+
+| 类型 | 判断方法 | 规则 |
+|---|---|---|
+| **仓库目录** | 含 `.git/` | 严格区分源码与产物，三层防线 |
+| **非仓库目录** | 不含 `.git/` | 不涉及 git，但文件也不能散落到工作区根目录 |
+
+```bash
+# 判断某个目录是不是仓库
+[ -d "$WORKSPACE/<目录>/.git" ] && echo "仓库" || echo "非仓库"
+```
+
+### 4.3 非源码文件放哪里：归档目录
+
+**最省心的做法是让产物根本不进仓库** —— 天然不存在误提交的可能。
+
+| 目录 | 存什么 | 谁写入 |
+|---|---|---|
+| `_scratch/` | 临时产物：截图、调试脚本、导出数据、一次性验证文件 | 会话 |
+| `<项目>-archive/` | 某项目的归档：旧方案稿（v1/v2/v3）、需求文档、调试截图 | 会话/用户 |
+| `archive/` | 跨项目的历史归档 | 用户 |
+| `browser-shots/` | 浏览器截图 | 工具/会话 |
+| `generated-images/` | 生成的图片 | 工具/会话 |
+
+```bash
+# 源码在仓库里
+$WORKSPACE/my-plugin/index.js          ← ✅ 提交
+
+# 产物放仓库外，天然不在任何 git 仓库内
+$WORKSPACE/_scratch/my-plugin-shots/*.png        ← ❌ 不会进仓库
+$WORKSPACE/my-plugin-archive/old-designs/*.md    ← ❌ 不会进仓库
+```
+
+**判断某个文件该不该进仓库**（任一条命中 → 放归档目录）：
+
+1. 是调试截图 / 日志 / 临时脚本
+2. 是设计过程稿（v1/v2/v3 方案），不是最终文档
+3. 是一次性的验证产物
+4. 用户明确说不入库
+
+**实例**：某插件开发产生了需求文档、5 份旧方案稿、28 张调试截图，
+全部归档到 `<项目>-archive/`，仓库里只有 16 个源码文件。
+
+### 4.4 三个职责边界
+
+| 事项 | 谁负责 |
+|---|---|
+| 目录规则声明 | `AGENTS.md`（工作区级，每个会话自动加载） |
+| 文件归档 | 用户手动，或会话按规则执行 |
+| **git 提交** | **本 skill**，由专门的 git 会话处理 |
+
+**不要在普通开发会话里直接 `git add` / `git commit`** ——
+交给加载了本 skill 的会话，它会跑体检、逐个 add、按流程发版。
 
 ## 五、工作流 B：新仓库首次推送
 
