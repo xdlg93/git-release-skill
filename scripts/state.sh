@@ -7,6 +7,9 @@
 
 set -uo pipefail
 
+# 被 | head 之类的管道提前关闭时，安静退出，不刷 Broken pipe 报错
+trap 'exit 0' PIPE
+
 dir="${1:-.}"
 cd "$dir" 2>/dev/null || { echo "目录不存在: $dir"; exit 1; }
 git rev-parse --git-dir >/dev/null 2>&1 || { echo "不是 git 仓库: $(pwd)"; exit 1; }
