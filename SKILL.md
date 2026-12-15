@@ -577,7 +577,7 @@ curl -sL -o /dev/null -w "%{http_code}\n" --max-time 28 "https://<owner>.github.
 ````markdown
 ## X.Y.Z 已发布
 
-| 项目 | 值 |
+| 项目 | 内容 |
 |---|---|
 | 提交 | `<sha>` 提交信息 |
 | 版本 | `X.Y.Z` |
@@ -593,7 +593,7 @@ curl -sL -o /dev/null -w "%{http_code}\n" --max-time 28 "https://<owner>.github.
 ````markdown
 ## `<sha>` 已提交
 
-| 项目 | 值 |
+| 项目 | 内容 |
 |---|---|
 | 提交 | `<sha>` 提交信息 |
 | 版本 | 无（本次不发版） |
