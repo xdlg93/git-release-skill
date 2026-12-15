@@ -441,6 +441,65 @@ git push origin "vX.Y.Z"
 > 因为 `release.yml` 是从 tag 指向的那个提交里找 tgz 的。
 > `release-check.sh` 会拦截这种情况；详见 `references/release.md` 3.1。
 
+### 6.0 发版前必读：事实必须现查，不能凭记忆
+
+**版本号、tag、提交、索引状态都会变。会话上文里的数字可能已经过期。**
+
+真实事故：某次会话里 agent 接着上文说「当前是 0.5.6」，
+实际仓库已经是 0.5.7 —— 因为中间另一个会话发过版。
+凭记忆汇报，用户会以为发版发错了。
+
+#### 规矩
+
+| 禁止 | 要求 |
+|---|---|
+| ❌「当前版本是 0.5.6」（凭上文） | ✅ 先跑命令读出来，再引用 |
+| ❌「已经有 v0.5.6 这个 tag 了」 | ✅ `git tag` 列一遍 |
+| ❌「索引里有 0.5.6」 | ✅ 读 `docs/index.json` |
+| ❌ 接着上一轮的话说「还是 0.5.6」 | ✅ 每轮重新读 |
+
+**这条对「事实类数字」一律适用**：版本号、tag 数量、commit sha、
+分支名、索引里的条目、已发布的版本列表。
+
+#### 一条命令读完
+
+```bash
+bash "$HOME/.dsh/skills/git-release/scripts/state.sh"
+```
+
+输出示例：
+
+```text
+分支  : main
+版本  : 0.5.6  (来源: package.json)
+HEAD  : 812b22e chore: publish 0.5.6 in the docs market index
+Tag   : 共 15 个，最高 v0.5.6
+        最近: v0.5.6 v0.5.5 v0.5.4 v0.5.3 v0.5.2
+远端  : git@github.com:...  (领先 0 / 落后 0)
+工作区: 干净
+索引  : docs/index.json 最新条目 0.5.6 @ 8cbd84e
+```
+
+**只读**，不改任何东西。可以随时跑。
+
+#### 也可以手跑
+
+```bash
+grep '"version"' package.json        # 版本
+git tag --sort=-version:refname | head -5   # 最近的 tag
+git log --oneline -3                 # 最近提交
+git status --short --branch          # 分支与工作区
+```
+
+#### 什么时候必须现查
+
+- **每次发版前**（决定升哪个号）
+- **每次汇报前**（引用任何版本/sha/数量）
+- **跨会话接手时**（另一个会话可能已经发过版）
+- **用户问「现在是什么版本」时**
+
+`release-check.sh` 和 `state.sh` 都会读实际文件，**不要用它们之外的记忆**。
+
 ### 6.1 版本号规则
 
 `X.Y.Z`，tag 为 `vX.Y.Z`，**必须与 `package.json` 的 `version` 完全一致**（去掉 `v`）。
@@ -802,16 +861,20 @@ bash scripts/privacy-scan.sh . --history  # 扫历史
 
 ## 十、汇报纪律
 
+- **事实类数字必须现查**：版本号、tag、sha、分支、索引条目，一律先跑
+  `state.sh` 或对应命令读出来，**不凭记忆、不接着上文说**（见 §6.0）
 - 推送成功要**回读验证**（`git status` / `git ls-remote`），不能只看命令退出码
 - 失败要**如实报告原始报错**，不许说「应该成功了」
 - 涉及 force / 改历史 / 删 tag，必须先获得用户明确同意
+- 拿不准的数字，**宁可多跑一条命令，也不要猜**
 
 ## 参考文件
 
-- `references/pitfalls.md` — 真实踩过的 11 个坑，含报错原文与正确做法
+- `references/pitfalls.md` — 真实踩过的 12 个坑，含报错原文与正确做法
 - `references/privacy.md` — 隐私保护：四类泄露、开源自检清单、泄露后怎么清
 - `references/release.md` — 发版详解：tag 时序、Pages、市场索引、Actions 触发条件
 - `references/recovery.md` — 误操作抢救手册
+- `scripts/state.sh` — 打印仓库事实状态（版本 / tag / HEAD / 远端 / 索引），发版前和汇报前必跑
 - `scripts/preflight.sh` — 提交前只读体检（含隐私扫描）
 - `scripts/privacy-scan.sh` — 隐私扫描（暂存区 / 全部文件 / 历史）
 - `scripts/release-check.sh` — 发版前只读校验（自动识别插件 / 技能 / 普通项目）

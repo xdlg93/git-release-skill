@@ -25,11 +25,12 @@ Agent 做 git 操作时反复出同一类事故：
 skills/git-release/
 ├── SKILL.md              主流程 + 8 条红线
 ├── references/
-│   ├── pitfalls.md       11 个真实坑，含报错原文
+│   ├── pitfalls.md       12 个真实坑，含报错原文
 │   ├── privacy.md        隐私保护（四类泄露 / 开源自检 / 泄露后清理）
 │   ├── release.md        发版详解（tag 时序 / Pages / 市场索引）
 │   └── recovery.md       误操作抢救手册
 └── scripts/
+    ├── state.sh          打印仓库事实状态（版本/tag/HEAD/远端/索引）
     ├── preflight.sh      提交前只读体检（多语言构建产物 + 隐私扫描）
     ├── privacy-scan.sh   隐私扫描（暂存区 / 全部文件 / 历史）
     ├── release-check.sh  发版前只读校验（自动识别插件 / 技能 / 普通项目）
@@ -102,6 +103,9 @@ Agent 在你说「提交 git」「打 tag」「发版」「更新市场索引」
 也可以手动跑：
 
 ```bash
+# 发版前 / 汇报前：先读实际状态，别凭记忆
+bash ~/.dsh/skills/git-release/scripts/state.sh
+
 # 提交前
 bash ~/.dsh/skills/git-release/scripts/preflight.sh .
 
@@ -144,6 +148,16 @@ bash ~/.dsh/skills/git-release/scripts/privacy-scan.sh . --history
 | **普通代码项目** | 以上都不是 | tag（注释 tag）；Release 可选 |
 
 `release-check.sh` 自动判断类型，只检查该类型适用的项。也可用 `--type plugin\|skill\|general` 显式指定。
+
+## 一条通用原则：事实必须现查
+
+版本号、tag、commit sha、索引条目这些**会变的数字**，一律先读文件再引用。
+
+> 会话上文里的读数只在那一刻有效 —— 另一个会话可能已经发过版。
+
+```bash
+bash ~/.dsh/skills/git-release/scripts/state.sh
+```
 
 ## 核心红线
 
