@@ -565,9 +565,14 @@ curl -sL -o /dev/null -w "%{http_code}\n" --max-time 28 "https://<owner>.github.
 
 **例外**：C. preset 型（有 `presets/` 目录）不是插件，**没有市场索引，也不需要 Pages**。
 
-### 6.4 发版成功后必须汇报（固定格式）
+### 6.4 提交/发版成功后必须汇报（固定格式）
 
-每次发版完成，在会话里按下面格式汇报，**7 个字段一个都不能少**：
+**任何一次成功提交或发版，都用这个格式汇报。** 字段固定、顺序固定，
+不适用的写「无」并注明原因 —— **不要省略字段**。
+
+表格的作用不是排版，是**强制逐项核对**：写「无」之前必须先确认它真的不存在。
+
+#### 发版
 
 ````markdown
 ## X.Y.Z 已发布
@@ -580,38 +585,48 @@ curl -sL -o /dev/null -w "%{http_code}\n" --max-time 28 "https://<owner>.github.
 | Tag commit | `<sha>` |
 | Release | https://github.com/<owner>/<repo>/releases/tag/vX.Y.Z |
 | 市场索引 | `<sha>`（索引提交）+ https://<owner>.github.io/<repo>/index.json |
-| 安装包 | `docs/pkg/<repo>-X.Y.Z.tgz`（sha256: `<摘要>`）；无 tgz 的仓库写「Actions 现场 npm pack」 |
-
-```text
-<sha> release: X.Y.Z 概述
-<sha> chore: publish X.Y.Z in the docs market index
-```
+| 安装包 | `docs/pkg/<repo>-X.Y.Z.tgz`（sha256: `<摘要>`） |
 ````
 
-汇报前逐项**回读验证**，不能只贴命令输出：
+#### 普通提交（不发版）
+
+````markdown
+## `<sha>` 已提交
+
+| 项目 | 值 |
+|---|---|
+| 提交 | `<sha>` 提交信息 |
+| 版本 | 无（本次不发版） |
+| Tag | 无（本次不打 tag） |
+| Tag commit | — |
+| Release | 无（未发版） |
+| 市场索引 | 无（非插件仓库 / 未发版） |
+| 安装包 | 无（非插件仓库 / 未发版） |
+````
+
+**技能仓库、普通代码项目**：后五项通常都是「无」，照写，并注明原因
+（如「技能仓库不适用版本号」）。
+
+**插件仓库**：七项必须全部有实际值。
+
+#### 汇报前逐项回读
 
 ```bash
-git ls-remote --tags origin "refs/tags/vX.Y.Z"   # tag 真在远端
-git rev-parse "vX.Y.Z^{commit}"                   # Tag commit
+bash "$HOME/.dsh/skills/git-release/scripts/state.sh"   # 版本 / tag / HEAD / 远端
+git ls-remote --tags origin "refs/tags/vX.Y.Z"          # tag 真在远端
+git rev-parse "vX.Y.Z^{commit}"                          # Tag commit
 curl -sL -o /dev/null -w "%{http_code}\n" --max-time 28 \
-  "https://<owner>.github.io/<repo>/index.json"    # 索引 200
+  "https://<owner>.github.io/<repo>/index.json"          # 索引 200
 ```
 
-**安装包按仓库区分**（已核实）：
+**不能只贴命令退出码，也不能沿用会话上文里的旧数字**（见 §6.0）。
 
-| 仓库 | 安装包形态 |
+#### 安装包按仓库区分（已核实）
+
+| 仓库类型 | 安装包形态 |
 |---|---|
 | **B. notes 文件型** | `docs/pkg/*.tgz` 入库，索引带 `tgzSha256` |
 | **A. CHANGELOG 型**、**C. preset 型** | 不入库，Release 附件由 Actions `npm pack` 现场打包 |
-
-**普通提交**（不发版）不用套上表，只报两项：
-
-```text
-提交：<sha> <提交信息>
-内容：一句话说明改了什么
-```
-
-不适用的字段**不要写成「无」硬凑** —— 没发版就没有版本/tag/Release/索引/安装包，直接不列。
 
 ## 七、工作流 D：普通代码项目
 
@@ -861,6 +876,8 @@ bash scripts/privacy-scan.sh . --history  # 扫历史
 
 ## 十、汇报纪律
 
+- **每次提交/发版成功，都按 §6.4 的固定表格汇报** —— 七项齐全，
+  不适用的写「无」并注明原因，**不要省略字段**
 - **事实类数字必须现查**：版本号、tag、sha、分支、索引条目，一律先跑
   `state.sh` 或对应命令读出来，**不凭记忆、不接着上文说**（见 §6.0）
 - 推送成功要**回读验证**（`git status` / `git ls-remote`），不能只看命令退出码
