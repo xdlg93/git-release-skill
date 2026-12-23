@@ -116,6 +116,77 @@ grep -rInE '192\.168\.|10\.[0-9]+\.|/home/|/Users/' docs/archive/ 2>/dev/null
 RFC 5737 的 `192.0.2.0/24`、`198.51.100.0/24`、`203.0.113.0/24` 专为文档保留，
 不会出现在真实网络，扫描器也不会误判。
 
+## 二点八、发布说明：最容易被忽略的泄露面
+
+Release 正文、tag 注释、CHANGELOG 段落**会永久公开**在 GitHub 上，
+但普通代码扫描看不到它们 —— 那里写的不是代码，是给人看的描述。
+
+### 真实事故
+
+某次发版的 Release 正文写了：
+
+```text
+A real Vultr host was connected with id_ed25519_vultr after the
+correct public key was added.
+```
+
+一句话泄露三样：
+
+| 泄露项 | 后果 |
+|---|---|
+| `Vultr` | 暴露 VPS 服务商 |
+| `id_ed25519_vultr` | 暴露密钥命名习惯与环境映射 |
+| 「real host」上下文 | 暴露有真实主机在验证、规模线索 |
+
+`privacy-scan.sh --staged` **全部漏过**，因为它只匹配账号/邮箱/token/私钥/内网 IP。
+
+### 检查
+
+```bash
+bash scripts/privacy-scan.sh . --release vX.Y.Z
+```
+
+扫三个来源：`docs/releases/vX.Y.Z.md`、`CHANGELOG.md` 的该版本段落、tag 注释。
+
+| # | 检查 | 级别 |
+|---|---|---|
+| R1 | 服务商 / 云厂商名（Vultr、DigitalOcean、Linode、Hetzner、阿里云、腾讯云、EC2、Azure…） | **FAIL** |
+| R2 | 公网 IPv4（内网与 RFC 5737 保留段放行） | **FAIL** |
+| R3 | 具体 key 文件名带后缀（`id_ed25519_vultr`） | **FAIL** |
+| R4 | 真实域名（非 example/github 等公共域） | WARN |
+| R5 | 具体设施 / 规模（「生产环境」「3 台服务器」） | WARN |
+
+`release-check.sh` 已接为阻断项 3b。
+
+### 允许的说法
+
+| ❌ | ✅ |
+|---|---|
+| A real Vultr host was connected… | Verified on a real host |
+| 用 `id_ed25519_vultr` 登录 | 用私钥登录 |
+| 在 144.202.101.217 上测试 | 在真实主机上测试 |
+| 在 3 台生产服务器验证 | 已在多台主机验证 |
+
+### 自动扫描通过 ≠ 可以发布
+
+脚本只能匹配已知模式。**必须人工逐行读**：
+
+```bash
+cat docs/releases/vX.Y.Z.md
+git tag -l --format='%(contents)' "vX.Y.Z"
+sed -n '/^## X.Y.Z$/,/^## /p' CHANGELOG.md
+```
+
+每句问自己：**这句话会不会告诉别人我用什么服务商、哪台机器、怎么配置的？**
+
+### 已泄露的处置顺序
+
+1. **先止血**：GitHub 网页直接编辑 Release 正文；重打 tag 注释
+2. **再清历史**：`git filter-repo` 或重建历史（需用户明确同意）
+3. **看密钥**：只泄露文件名通常不必换；私钥可能泄露则**立刻吊销**
+
+注意：Release 正文和 tag 是**两处独立内容**，只改一处不够。
+
 ## 三、误报从哪来
 
 扫描器**默认排除**第三方代码，否则误报会淹没真实问题：

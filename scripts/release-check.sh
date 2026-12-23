@@ -30,6 +30,9 @@ if [ -z "$tag" ]; then
   exit 1
 fi
 
+# 脚本自身目录（必须在 cd 之前算，否则 cd 后就找不到了）
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 cd "$dir" 2>/dev/null || { echo "FAIL  目录不存在: $dir"; exit 1; }
 
 FAILS=0
@@ -225,6 +228,20 @@ else
   else
     pass "CHANGELOG 段落有内容（$(printf '%s\n' "$body" | wc -l) 行）"
   fi
+fi
+
+# 3b. 发布说明隐私（对外文本会公开在 Release / tag / CHANGELOG）
+#     起因：0.1.10 的 Release 正文写了服务商名、真实主机 IP、具体 key 文件名。
+#     常规 privacy-scan 只扫代码里的账号/密钥，扫不到这类运营信息。
+if [ -x "$SCRIPT_DIR/privacy-scan.sh" ]; then
+  if rel_out="$(bash "$SCRIPT_DIR/privacy-scan.sh" . --release "$tag" 2>&1)"; then
+    pass "发布说明隐私检查通过（仍需人工逐行复核）"
+  else
+    fail "发布说明含隐私泄露，修好再发：
+$(printf '%s\n' "$rel_out" | grep -E '^  \x1b\[31m|^         ' | head -12 | sed 's/^  /       /')"
+  fi
+else
+  warn "未找到 privacy-scan.sh，跳过发布说明隐私检查"
 fi
 
 # 4. tag 是否已存在（本地/远端）

@@ -461,7 +461,7 @@ curl -sL -o /dev/null -w "%{http_code}\n" --max-time 28 \
 详细步骤见 `references/release.md`。**顺序不可调换**：
 
 ```bash
-# 1. 改版本号 + 写 CHANGELOG（两者必须同步）
+# 1. 改版本号 + 写 CHANGELOG / docs/releases（两者必须同步）
 # 2. 跑测试，必须全绿
 # 3. 【B. notes 文件型专属】先打包 tgz —— 必须在打 tag 之前
 node scripts/pack-release.mjs
@@ -473,6 +473,11 @@ git commit -m "release: X.Y.Z 概述"
 # 5. 打注释 tag（tag 名必须与 package.json 版本一致）
 git tag -a "vX.Y.Z" -m "vX.Y.Z: 一句话"
 
+# 5b. 【必做】发布说明隐私检查 + 人工逐行复核
+bash "$HOME/.dsh/skills/git-release/scripts/privacy-scan.sh" . --release vX.Y.Z
+git tag -l --format='%(contents)' "vX.Y.Z"   # 逐行读 tag 注释
+# 有 FAIL 就改，改完重打 tag；确认干净再往下
+
 # 6. 先推代码，再单独推 tag（分开两次！）
 git push origin "$(git symbolic-ref --short HEAD)"
 git push origin "vX.Y.Z"
@@ -481,7 +486,11 @@ git push origin "vX.Y.Z"
 # 8. 生成并提交市场索引（如仓库有脚本）
 ```
 
-发版前必跑 `release-check.sh`，校验版本号一致性、CHANGELOG 段落、tag 是否重复、工作流是否就位。
+发版前必跑 `release-check.sh`，校验版本号一致性、CHANGELOG 段落、**发布说明隐私（3b）**、
+tag 是否重复、工作流是否就位。
+
+> **发布说明会永久公开**：Release 正文 / tag 注释 / CHANGELOG 里的服务商名、
+> 真实 IP、具体 key 文件名都算泄露。详见 §6.5。
 
 > **B. notes 文件型最常踩的坑**：tag 打在 tgz 入库之前 → Release 建出来了但 **assets 为空**。
 > 因为 `release.yml` 是从 tag 指向的那个提交里找 tgz 的。
@@ -673,6 +682,92 @@ curl -sL -o /dev/null -w "%{http_code}\n" --max-time 28 \
 |---|---|
 | **B. notes 文件型** | `docs/pkg/*.tgz` 入库，索引带 `tgzSha256` |
 | **A. CHANGELOG 型**、**C. preset 型** | 不入库，Release 附件由 Actions `npm pack` 现场打包 |
+
+### 6.5 发布说明隐私检查（对外文本会公开）
+
+**Release 正文、tag 注释、CHANGELOG 段落都是公开内容，会永久留在 GitHub 上。**
+普通的代码隐私扫描（`--staged`）只看代码里的账号/密钥，**扫不到发布说明里的运营信息**。
+
+#### 真实事故
+
+某次发版的 Release 正文写了：
+
+```text
+A real Vultr host was connected with id_ed25519_vultr after the
+correct public key was added.
+```
+
+一句话泄露了三样东西：
+
+| 泄露项 | 为什么是泄露 |
+|---|---|
+| `Vultr` | 暴露你在用哪家 VPS 服务商 |
+| `id_ed25519_vultr` | 暴露密钥命名习惯与环境对应关系 |
+| 「real host」+ 上下文 | 暴露有真实主机在验证、规模线索 |
+
+**当时 `privacy-scan.sh --staged` 全部漏过**，因为它只匹配账号/邮箱/token/私钥/内网 IP。
+
+#### 检查命令
+
+```bash
+bash "$HOME/.dsh/skills/git-release/scripts/privacy-scan.sh" . --release vX.Y.Z
+```
+
+扫描三个来源：
+
+- `docs/releases/vX.Y.Z.md`
+- `CHANGELOG.md` 的 `## X.Y.Z` 段落
+- tag `vX.Y.Z` 的注释（本地已存在时）
+
+#### 五类拦截
+
+| # | 检查 | 级别 | 例 |
+|---|---|---|---|
+| R1 | 服务商 / 云厂商名 | **FAIL** | Vultr、DigitalOcean、Linode、Hetzner、阿里云、腾讯云、EC2、Azure… |
+| R2 | 公网 IPv4 | **FAIL** | `144.202.101.217`（内网与 RFC 5737 保留段放行） |
+| R3 | 具体 key 文件名（带后缀） | **FAIL** | `id_ed25519_vultr`（`id_ed25519` 本身放行） |
+| R4 | 真实域名 | WARN | 非 `example.com` / `github.com` 等公共域 |
+| R5 | 具体设施 / 规模 | WARN | 「生产环境」「3 台服务器」 |
+
+`release-check.sh` 已把 R1-R5 接为**阻断项 3b**，不过不能发版。
+
+#### 允许的说法
+
+| ❌ 不要写 | ✅ 改成 |
+|---|---|
+| A real Vultr host was connected… | Verified on a real host |
+| 用 `id_ed25519_vultr` 登录 | 用私钥登录 |
+| 在 144.202.101.217 上测试 | 在真实主机上测试 |
+| 在 3 台生产服务器验证 | 已在多台主机验证 |
+
+确有必要提及时，行尾加 `privacy-ok` 豁免。
+
+#### 自动扫描通过 ≠ 可以发布
+
+脚本只能匹配已知模式。**发布前必须人工逐行读一遍**：
+
+```bash
+# 1. Release 正文（docs/releases/vX.Y.Z.md 或 CHANGELOG 段落）
+cat docs/releases/vX.Y.Z.md
+
+# 2. tag 注释（会显示在 GitHub Release 页）
+git tag -l --format='%(contents)' "vX.Y.Z"
+
+# 3. CHANGELOG 该版本段落
+sed -n '/^## X.Y.Z$/,/^## /p' CHANGELOG.md
+```
+
+**读的时候问自己**：这句话会不会告诉别人我用什么服务商、哪台机器、怎么配置的？
+
+#### 已经泄露了怎么办
+
+发布说明一旦推送，**改历史也清不掉**（GitHub 会缓存、可能被 fork）。优先级：
+
+1. **先止血**：编辑 Release 正文（GitHub 网页可直接改），重打 tag 注释
+2. **再清历史**：`git filter-repo` 或重建历史（需用户明确同意）
+3. **换密钥**：如果泄露了 key 文件名但私钥本身没泄露，通常不必换；如果私钥可能泄露，**立刻吊销**
+
+详见 `references/privacy.md`。
 
 ## 七、工作流 D：普通代码项目
 
@@ -926,6 +1021,7 @@ bash scripts/privacy-scan.sh . --history  # 扫历史
   不适用的写「无」并注明原因，**不要省略字段**
 - **事实类数字必须现查**：版本号、tag、sha、分支、索引条目，一律先跑
   `state.sh` 或对应命令读出来，**不凭记忆、不接着上文说**（见 §6.0）
+- **发版前必须过发布说明隐私检查**（§6.5），并**人工逐行读** Release 正文与 tag 注释
 - 推送成功要**回读验证**（`git status` / `git ls-remote`），不能只看命令退出码
 - 失败要**如实报告原始报错**，不许说「应该成功了」
 - 涉及 force / 改历史 / 删 tag，必须先获得用户明确同意
@@ -933,12 +1029,12 @@ bash scripts/privacy-scan.sh . --history  # 扫历史
 
 ## 参考文件
 
-- `references/pitfalls.md` — 真实踩过的 12 个坑，含报错原文与正确做法
+- `references/pitfalls.md` — 真实踩过的 13 个坑，含报错原文与正确做法
 - `references/privacy.md` — 隐私保护：四类泄露、开源自检清单、泄露后怎么清
 - `references/release.md` — 发版详解：tag 时序、Pages、市场索引、Actions 触发条件
 - `references/recovery.md` — 误操作抢救手册
 - `scripts/state.sh` — 打印仓库事实状态（版本 / tag / HEAD / 远端 / 索引），发版前和汇报前必跑
 - `scripts/preflight.sh` — 提交前只读体检（含隐私扫描）
-- `scripts/privacy-scan.sh` — 隐私扫描（暂存区 / 全部文件 / 历史）
+- `scripts/privacy-scan.sh` — 隐私扫描（`--staged` 暂存区 / `--all` 全部文件 / `--history` 历史 / `--release` 发布说明）
 - `scripts/release-check.sh` — 发版前只读校验（自动识别插件 / 技能 / 普通项目）
 - `scripts/init-repo.sh` — 初始化新仓库骨架（建目录、配身份、生成 `.gitignore`、首次提交）

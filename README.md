@@ -25,7 +25,7 @@ Agent 做 git 操作时反复出同一类事故：
 skills/git-release/
 ├── SKILL.md              主流程 + 8 条红线
 ├── references/
-│   ├── pitfalls.md       12 个真实坑，含报错原文
+│   ├── pitfalls.md       13 个真实坑，含报错原文
 │   ├── privacy.md        隐私保护（四类泄露 / 开源自检 / 泄露后清理）
 │   ├── release.md        发版详解（tag 时序 / Pages / 市场索引）
 │   └── recovery.md       误操作抢救手册
@@ -119,6 +119,9 @@ bash ~/.dsh/skills/git-release/scripts/init-repo.sh my-tool --lang python
 bash ~/.dsh/skills/git-release/scripts/privacy-scan.sh
 bash ~/.dsh/skills/git-release/scripts/privacy-scan.sh . --all
 bash ~/.dsh/skills/git-release/scripts/privacy-scan.sh . --history
+
+# 发版前：发布说明隐私（Release 正文 / tag 注释 / CHANGELOG）
+bash ~/.dsh/skills/git-release/scripts/privacy-scan.sh . --release v1.2.3
 ```
 
 ## 隐私保护
@@ -135,6 +138,18 @@ bash ~/.dsh/skills/git-release/scripts/privacy-scan.sh . --history
 | 本机环境 | 绝对路径、内网 IP | 旧路径 FAIL / 其余 WARN |
 | 凭据 | `ghp_…`、`sk-…`、私钥、remote 里的 token | **FAIL** |
 | 业务信息 | 私有项目名、内网地址 | 人工判断 |
+
+**发布说明单独检查**：Release 正文 / tag 注释 / CHANGELOG 会永久公开，
+但代码扫描看不到它们。`--release` 模式额外拦截：
+
+| 检查 | 级别 |
+|---|---|
+| 服务商 / 云厂商名（Vultr、DigitalOcean、阿里云…） | FAIL |
+| 公网 IPv4 | FAIL |
+| 具体 key 文件名（`id_ed25519_vultr`） | FAIL |
+| 真实域名 / 具体设施规模 | WARN |
+
+`release-check.sh` 已接为阻断项 3b；**自动通过后仍须人工逐行读**。
 
 扫描器默认排除 `node_modules/` 等第三方代码；支持 `privacy-ok` 行级豁免与 `LICENSE` 文件级豁免。
 详见 [references/privacy.md](references/privacy.md)。

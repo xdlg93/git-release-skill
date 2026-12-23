@@ -296,6 +296,48 @@ git log --oneline -3
 
 ---
 
+## 坑 13：发布说明泄露运营信息（代码扫描扫不到）
+
+**后果**：0.1.10 的 Release 正文公开了服务商、真实主机验证方式、具体 key 文件名。
+改历史成本高，且 GitHub 可能已缓存。
+
+**当时写的是什么**：
+
+```text
+A real Vultr host was connected with id_ed25519_vultr after the
+correct public key was added.
+```
+
+**为什么常规扫描没拦住**：`privacy-scan.sh --staged` 只匹配
+账号 / 邮箱 / token / 私钥 / 内网 IP。发布说明里写的是**运营描述**，
+不是代码里的秘密，所以全部漏过。
+
+**根因**：把「代码隐私」和「发布说明隐私」当成了同一件事。
+发布说明是给人读的散文，泄露的是**你用什么、在哪验证**这类元信息。
+
+**正确做法**：发版前跑 `--release` 模式，并**人工逐行读**。
+
+```bash
+bash scripts/privacy-scan.sh . --release vX.Y.Z
+git tag -l --format='%(contents)' "vX.Y.Z"
+```
+
+五类拦截：服务商名 / 公网 IP / 具体 key 文件名（FAIL），
+真实域名 / 具体设施规模（WARN）。`release-check.sh` 已接为阻断项 3b。
+
+**改写的经验**：
+
+| ❌ | ✅ |
+|---|---|
+| A real Vultr host was connected… | Verified on a real host |
+| 用 `id_ed25519_vultr` 登录 | 用私钥登录 |
+| 在 144.202.101.217 上测试 | 在真实主机上测试 |
+
+**注意**：Release 正文和 tag 注释是**两处独立内容**，只改一处不够。
+先改 Release 正文止血，再考虑是否重写历史。
+
+---
+
 ## 附：其他已知的脆弱点
 
 | 现象 | 说明 |
